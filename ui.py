@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, 
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar,
     QPushButton, QSlider, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-import human_voice, robot, settings_window as prefs
+import anime, human_voice, robot, settings_window as prefs
 
 STYLE = """
 QMainWindow, QStackedWidget, #page { background: #04101a; }
@@ -171,7 +171,8 @@ class Window(QMainWindow):
         middle.addLayout(left, 3)
 
         centre = QVBoxLayout()
-        self.robot = robot.Robot(self.app.current_look, lambda: self.app.called_at)
+        kind = robot.Robot if self.settings["look"] == "Robot" else anime.Anime
+        self.robot = kind(self.app.current_look, lambda: self.app.called_at)
         self.robot.clicked.connect(self.app.wake_up)
         self.status = label(name="status", centre=True)
         self.heard = label(name="heard", centre=True, wrap=True)
@@ -256,6 +257,8 @@ class Window(QMainWindow):
         general.addRow("", label("Write it in English and Arabic with a comma, for example: "
                                  "Jarvis, جارفيس. I beep when I hear it.", "dim", wrap=True))
         self.f_wake = check(general, "Only answer after I hear my name", s["wake"])
+        self.f_look = combo(general, "Character (restart to change)", ["Anime", "Robot"],
+                            s["look"])
         self.f_startup = check(general, "Open when Windows starts", os.path.exists(prefs.STARTUP))
         self.f_human = check(voice, "Human-like voice (Gemini, a bit slower)", s["human"])
         self.f_gender = combo(voice, "Voice type", ["Male", "Female"],
@@ -305,6 +308,7 @@ class Window(QMainWindow):
     def save(self):
         chosen = self.f_mic.currentText()
         self.settings.update(
+            look=self.f_look.currentText(),
             name=self.f_name.text().strip() or "Jarvis", wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
             voice=self.f_voice.text().strip(), speed=self.f_speed.value(),

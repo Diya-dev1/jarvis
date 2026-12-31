@@ -887,9 +887,9 @@ class Window(QMainWindow):
         self.wave.push(level)
         self.meter.setValue(int(level * 100))
         if time.time() > self.idle_move:
-            self.idle_move = time.time() + random.uniform(25, 60)
+            self.idle_move = time.time() + random.uniform(14, 32)
             if self.settings["lively"] and self.app.current_look()[0] == "idle":
-                self.app.move(random.choice(("nod", "wave")))
+                self.app.move(random.choice(("nod", "nod", "wave", "wave", "cheer", "dance")))
 
     def measure(self):
         r, d = self.rings, self.details

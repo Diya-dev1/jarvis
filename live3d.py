@@ -80,6 +80,7 @@ def serve():
 
 class Live3D(QWidget):
     clicked = Signal()
+    failed = Signal()  # no 3D on this PC: the window falls back to pictures
 
     def __init__(self, look, called_at, key, full=False):
         super().__init__()
@@ -103,7 +104,9 @@ class Live3D(QWidget):
 
     def start(self, ok):
         if not ok:
-            return
+            return self.failed.emit()
+        self.view.page().runJavaScript(
+            "typeof window.load", 0, lambda kind: None if kind == "function" else self.failed.emit())
         model, colours = MODELS[self.key]
         self.view.page().runJavaScript(
             f"load({json.dumps(model)}, {json.dumps(colours)})")

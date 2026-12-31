@@ -669,6 +669,8 @@ class Window(QMainWindow):
         else:
             widget = kind(*args)
         widget.action = lambda: self.app.action
+        if hasattr(widget, "failed"):
+            widget.failed.connect(self.live_failed)
         if hasattr(widget, "feeling"):
             widget.feeling = lambda: getattr(self.app, "emotion", ("neutral", 0.0))
         widget.clicked.connect(self.app.wake_up)
@@ -682,7 +684,15 @@ class Window(QMainWindow):
         self.idle_move = time.time() + random.uniform(20, 40)
 
     def wants_live(self, kind):
-        return live3d.READY and self.settings.get("live3d", True) and kind in live3d.MODELS
+        return (live3d.READY and self.settings.get("live3d", True) and kind in live3d.MODELS
+                and not getattr(self, "no_live", False))
+
+    def live_failed(self):
+        if not getattr(self, "no_live", False):
+            self.no_live = True
+            self.app.messages.put("Live 3D could not start on this PC (no 3D graphics in the "
+                                  "web view). Showing the picture version instead.")
+            self.rebuild = True
 
     def model_ready(self, error):
         """Runs in the download thread; the window rebuilds on its own clock."""

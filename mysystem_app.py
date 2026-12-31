@@ -1,5 +1,5 @@
-"""MySystem v11. Keep assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
-import asyncio, ctypes, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
+"""MySystem v12. Keep ui.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from array import array
@@ -22,9 +22,15 @@ VOICES = {  # (male, female)
     "ar": ("ar-OM-AbdullahNeural", "ar-OM-AyshaNeural"),
     "ja": ("ja-JP-KeitaNeural", "ja-JP-NanamiNeural"),
     "sw": ("sw-KE-RafikiNeural", "sw-KE-ZuriNeural"),
+    "hi": ("hi-IN-MadhurNeural", "hi-IN-SwaraNeural"),
+    "ur": ("ur-PK-AsadNeural", "ur-PK-UzmaNeural"),
+    "fr": ("fr-FR-HenriNeural", "fr-FR-DeniseNeural"),
+    "es": ("es-ES-AlvaroNeural", "es-ES-ElviraNeural"),
+    "tr": ("tr-TR-AhmetNeural", "tr-TR-EmelNeural"),
+    "ko": ("ko-KR-InJoonNeural", "ko-KR-SunHiNeural"),
 }
-REPLY_CHOICES = {"Same as me": None, "English": "en", "العربية": "ar",
-                 "日本語": "ja", "Kiswahili": "sw"}
+REPLY_CHOICES = {"Same as me": None,
+                 **{name: code for code, name in settings_window.NAMES.items()}}
 
 # command: phrases in en | ar | ja | sw  (separate phrases with ;)
 COMMANDS = {
@@ -79,7 +85,6 @@ MEDIA = {"mute": ("volumemute", 1), "volume up": ("volumeup", 5),
          "volume down": ("volumedown", 5), "play": ("playpause", 1),
          "next": ("nexttrack", 1)}
 NOTES = os.path.join(os.path.expanduser("~"), "jarvis_notes.txt")
-WAKE = r"jarvis|جارفيس|ジャービス"
 
 def norm(s):
     s = re.sub("[أإآ]", "ا", s.lower()).replace("ة", "ه")
@@ -100,6 +105,39 @@ SOURCES = {"steam": "steam|ستيم", "epic": "epic|ايبك|ابيك",
 FILLERS = r"^(?:(?:um+|uh+|er+|آ+|ا+م+|اممم|يعني|طيب)[\s,،]+)+"
 choice = None  # (Choose, deadline, language)
 
+def names():
+    """What you call the assistant, set in Settings."""
+    found = [n.strip() for n in re.split("[,،]", settings["name"]) if n.strip()]
+    return found or ["Jarvis"]
+
+def strip_name(text):
+    """(was it called, the rest of the sentence). Small mishearings still count."""
+    words = text.split()
+    for name in names():
+        if re.search("[\u3040-\u30ff\u4e00-\u9fff]", name) and name in text:
+            return True, text.replace(name, "", 1).strip(" .,!?。、؟،")
+        size = len(name.split())
+        for i in range(len(words) - size + 1):
+            heard = norm("".join(words[i:i + size]))
+            if difflib.SequenceMatcher(None, heard, norm(name)).ratio() >= 0.8:
+                rest = " ".join(words[:i] + words[i + size:])
+                return True, rest.strip(" .,!?。、؟،")
+    return False, text
+
+def chime():
+    try:
+        import winsound
+        winsound.Beep(880, 80)
+        winsound.Beep(1320, 110)
+    except (ImportError, RuntimeError):
+        pass
+
+def wake_up():
+    """Called by name, or by clicking the robot."""
+    global called_at, awake_until
+    called_at, awake_until = time.time(), time.time() + 10
+    threading.Thread(target=chime, daemon=True).start()
+
 def source_in(text):
     for name, words in SOURCES.items():
         found = re.search(rf"(?:(?:from|on|in|with|من|في|على|ب)\s*)?(?:{words})", text, re.I)
@@ -109,7 +147,7 @@ def source_in(text):
 
 def parse(text):
     """Return (command, argument, language) or None."""
-    text = re.sub(WAKE, "", text, flags=re.I).strip(" .,!?。、؟،")
+    text = strip_name(text)[1].strip(" .,!?。、؟،")
     text = re.sub(FILLERS, "", text, flags=re.I)
     source, rest = source_in(text)
     if source:
@@ -146,6 +184,7 @@ heard_audio = queue.Queue()
 preparing = threading.Event()
 voice_wave = None  # (start time, loudness list) while a natural voice plays
 pending = None  # (command, deadline)
+called_at = awake_until = 0.0
 
 def voice_lang():
     return settings["voice"].split("-")[0] or None
@@ -156,6 +195,7 @@ def dialect(lang):
 def say(key, lang, *args):
     wanted = settings["reply"] or voice_lang()
     lang = wanted if wanted in LANGS else lang if wanted is None else "en"
+    lang = lang if lang in LANGS else "en"
     speech.put((TEXT[key].split("|")[LANGS.index(lang)].format(*args), lang))
 
 def natural(text, lang):
@@ -301,6 +341,8 @@ def run(cmd, arg, lang):
 def think(data):
     result = brain.ask(data, settings["reply"] or voice_lang(),
                        [c for c in COMMANDS if c not in ("yes", "no", "exit")],
+                       f'Your name is {", ".join(names())}. '
+                       f'The user speaks these languages: {", ".join(settings["listen"])}. '
                        f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
                        f'When you speak English use {settings["dialect_en"]} phrasing.')
     actions = result.get("actions") or []
@@ -386,6 +428,7 @@ class Tap:
         return getattr(self.stream, name)
 
 def understand():
+    global awake_until
     pool = ThreadPoolExecutor(8)
     import speech_recognition as sr
     r = sr.Recognizer()
@@ -407,19 +450,30 @@ def understand():
             for job in as_completed(jobs):
                 heard.append(job.result())
                 if parse(heard[-1]) and (not settings["wake"] or
-                        re.search(WAKE, heard[-1], re.I)):
+                        time.time() < awake_until or strip_name(heard[-1])[0]):
                     break
         except Exception as e:
             messages.put(f"No internet for speech ({type(e).__name__}).")
             thinking.clear()
             continue
         raw = any(heard)
-        if settings["wake"]:
-            heard = [h if re.search(WAKE, h, re.I) else "" for h in heard]
+        called = [strip_name(h) for h in heard if h]
+        awake = time.time() < awake_until
+        if any(found_name for found_name, _ in called):
+            wake_up()
+            # only the name: beep, then wait for the request
+            if all(not rest for found_name, rest in called if found_name):
+                thinking.clear()
+                continue
+        elif settings["wake"] and not awake:
+            thinking.clear()
+            continue
+        else:
+            awake_until = 0
         found = next(filter(None, map(parse, heard)), None)
         seconds = len(audio.frame_data) / (audio.sample_rate * audio.sample_width)
         # Google found no words but someone clearly spoke: let the AI listen
-        unclear = not raw and loud and seconds > 1.2 and not settings["wake"]
+        unclear = not raw and loud and seconds > 1.2 and (awake or not settings["wake"])
         if found:
             messages.put("You: " + next(h for h in heard if parse(h)))
             commands.put(found)
@@ -427,7 +481,7 @@ def understand():
             commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
         elif any(heard):
             messages.put("Heard: " + " / ".join(h for h in heard if h))
-        else:
+        elif loud:
             messages.put("I didn't catch that.")
         thinking.clear()
 
@@ -478,7 +532,7 @@ def show_text(text):
     return text
 
 def current_look():
-    """Which mood the HUD is in, and how strong."""
+    """Which mood the robot is in, and how strong."""
     if speaking.is_set():
         if voice_wave and voice_wave[1]:
             i = int((time.time() - voice_wave[0]) * 30)
@@ -538,9 +592,37 @@ def check_update():
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 newest = None
 
-if __name__ == "__main__":
+def new_window():
+    """The new window needs PySide6; offer to install it, never without asking."""
+    try:
+        import ui
+        return ui
+    except ImportError:
+        pass
+    from tkinter import messagebox
+    ask = tk.Tk()
+    ask.withdraw()
+    yes = messagebox.askyesno("MySystem", "The new robot window needs PySide6, a free library "
+                              "(about 80 MB to download). Install it now?\n\n"
+                              "تحتاج الواجهة الجديدة مكتبة PySide6 المجانية. أنزلها الحين؟")
+    if yes:
+        python = sys.executable.replace("pythonw", "python")
+        done = subprocess.run([python, "-m", "pip", "install", "PySide6-Essentials"],
+                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        if done.returncode:
+            messagebox.showwarning("MySystem", "The install failed. Opening the old window.")
+    ask.destroy()
+    try:
+        import importlib
+        importlib.invalidate_caches()
+        import ui
+        return ui
+    except ImportError:
+        return None
+
+def classic_window():
+    global root, hud, status, clock, heard_line, reply_line, engine_line, log
     BG, FG, DIM, BTN, ACCENT = orb.BG, "#e6fbff", "#6f97a8", "#0b1d28", "#2bb8d9"
-    settings["reply"] = REPLY_CHOICES[settings["reply_name"]]
     root = tk.Tk()
     root.title("MySystem")
     root.configure(bg=BG)
@@ -645,10 +727,18 @@ if __name__ == "__main__":
     tk.Label(foot, text=f"v{version()}", bg=BG, fg=DIM,
              font=("Segoe UI", 8)).pack(side="right")
 
-    for target in (worker, speaker, listen, understand, check_update):
-        threading.Thread(target=target, daemon=True).start()
     root.after(1500, show_update)
-    say("online", "en")
     poll()
     animate()
     root.mainloop()
+
+if __name__ == "__main__":
+    settings["reply"] = REPLY_CHOICES.get(settings["reply_name"])
+    window = new_window()
+    for target in (worker, speaker, listen, understand, check_update):
+        threading.Thread(target=target, daemon=True).start()
+    say("online", "en")
+    if window:
+        window.run(sys.modules[__name__])
+    else:
+        classic_window()

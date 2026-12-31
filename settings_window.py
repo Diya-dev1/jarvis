@@ -32,11 +32,12 @@ SENSITIVITY = {"Auto": None, "High (quiet room)": 150, "Normal": 350,
 DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "sensitivity": "Auto", "listen": ["en", "ar"], "pause": 9,
             "human": True, "female": 0, "reply_name": "Same as me",
-            "wake": False, "dialect_ar": "Omani", "dialect_en": "American"}
+            "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
+            "name": "Jarvis, جارفيس, ジャービス"}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}
-REPLIES = ["Same as me", "English", "العربية", "日本語", "Kiswahili"]
+REPLIES = ["Same as me"] + list(NAMES.values())
 BG, CARD, FG, DIM, ACCENT = "#06121a", "#0d212d", "#e6fbff", "#7ea6b5", "#2bb8d9"
 STARTUP = os.path.join(os.environ.get("APPDATA", ""),
                        r"Microsoft\Windows\Start Menu\Programs\Startup", "MySystem.bat")
@@ -47,6 +48,10 @@ def load():
             return {**DEFAULTS, **json.load(f)}
     except (OSError, ValueError):
         return dict(DEFAULTS)
+
+def write(settings):
+    with open(FILE, "w", encoding="utf-8") as f:
+        json.dump({k: settings[k] for k in DEFAULTS}, f, ensure_ascii=False)
 
 def set_startup(on):
     here = os.path.dirname(os.path.abspath(__file__))
@@ -184,8 +189,7 @@ def open_window(root, settings, preview, mic_level):
             dialect_ar=dialect_ar.get(), dialect_en=dialect_en.get(),
             reply_name=reply.get(),
             listen=[c for c, v in langs.items() if v.get()] or ["en"])
-        with open(FILE, "w", encoding="utf-8") as f:
-            json.dump({k: settings[k] for k in DEFAULTS}, f)
+        write(settings)
         try:
             set_startup(startup.get())
         except OSError:

@@ -5,12 +5,16 @@ KEY_FILE = os.path.join(os.path.expanduser("~"), "mysystem_key.txt")
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
 history = []  # recent turns, so you can have a conversation
 
-PROMPT = """You are MySystem, a voice assistant on a Windows gaming PC.
+PROMPT = """You are MySystem (also called Jarvis), a voice companion on a Windows
+gaming PC. Talk like a relaxed, friendly person, not a robot: everyday words,
+remember what was said earlier, react to what the user tells you, and sometimes
+ask a follow-up question. Keep spoken replies to 1-3 short sentences unless
+asked for more. Never claim to be a real human.
 The user speaks Arabic (often Gulf dialect), English, Japanese or Swahili.
 Correct likely speech mistakes. Refuse anything illegal or haram in Islam.
 Background chatter not meant for you: empty reply and no actions.
 Return only JSON: {"heard": str, "lang": "en"|"ar"|"ja"|"sw",
-"reply": short spoken answer, "actions": [{"type": str, "value": str}]}
+"reply": what you say out loud, "actions": [{"type": str, "value": str}]}
 Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
 timer (minutes), note (text).
@@ -19,7 +23,7 @@ Add actions only when the user asks for them."""
 def has_key():
     return os.path.exists(KEY_FILE)
 
-def ask(data, reply_lang, commands):
+def ask(data, reply_lang, commands, style=""):
     """data is typed text (str) or recorded speech (wav bytes)."""
     with open(KEY_FILE, encoding="utf-8-sig") as f:
         key = f.read().strip()
@@ -28,12 +32,12 @@ def ask(data, reply_lang, commands):
     else:
         part = {"inline_data": {"mime_type": "audio/wav",
                                 "data": base64.b64encode(data).decode()}}
-    system = PROMPT % ", ".join(commands)
+    system = PROMPT % ", ".join(commands) + "\n" + style
     if reply_lang:
         system += f"\nAlways write reply in this language: {reply_lang}."
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": system}]},
-        "contents": history[-6:] + [{"role": "user", "parts": [part]}],
+        "contents": history[-20:] + [{"role": "user", "parts": [part]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }).encode()
     for i, model in enumerate(MODELS):
@@ -54,7 +58,7 @@ def ask(data, reply_lang, commands):
         history.extend([
             {"role": "user", "parts": [{"text": result["heard"]}]},
             {"role": "model", "parts": [{"text": text}]}])
-        del history[:-6]
+        del history[:-20]
     return result
 
 def clean(s):

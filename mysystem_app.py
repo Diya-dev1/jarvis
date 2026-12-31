@@ -1,11 +1,13 @@
-"""MySystem v4. Keep brain.py, Keep mysystem.png and mysystem.ico in the same folder."""
-import asyncio, ctypes, os, queue, re, sys, tempfile, threading, time, webbrowser
+"""MySystem v7. Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+import asyncio, ctypes, hashlib, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from urllib.parse import quote_plus
 
 import brain
+import settings_window
+from features import FEATURES, RISKY
 
 LANGS = ["en", "ar", "ja", "sw"]
 STT = {"en": "en-US", "ar": "ar-OM", "ja": "ja-JP", "sw": "sw-KE"}
@@ -43,7 +45,8 @@ COMMANDS = {
  "exit": "exit;goodbye|مع السلامه|さようなら|kwaheri",
 }
 PREFIX = {  # commands followed by free text
- "search": ["search ", "ابحث عن ", "検索", "tafuta "],
+ "type": ["type ", "اكتب "],
+    "search": ["search ", "ابحث عن ", "検索", "tafuta "],
  "note": ["note ", "ملاحظه ", "ملاحظة ", "メモして", "andika "],
 }
 TEXT = {
@@ -77,6 +80,12 @@ def norm(s):
 TABLE = {norm(p): (cmd, LANGS[i]) for cmd, row in COMMANDS.items()
          for i, part in enumerate(row.split("|")) for p in part.split(";")}
 
+for name, (en, ar, _) in FEATURES.items():
+    for lang, phrases in (("en", en), ("ar", ar)):
+        for p in phrases.split(";"):
+            TABLE[norm(p)] = (name, lang)
+    COMMANDS[name] = en
+
 def parse(text):
     """Return (command, argument, language) or None."""
     text = re.sub(WAKE, "", text, flags=re.I).strip(" .,!?。、؟،")
@@ -95,14 +104,22 @@ def parse(text):
                 lang = LANGS[min(i, 3)] if cmd == "search" else ["en", "ar", "ar", "ja", "sw"][i]
                 return cmd, text[len(p):].strip(), lang
 
-settings = {"reply": None, "female": 0, "wake": False, "mic": True}
+settings = {"reply": None, "female": 0, "wake": False, "mic": True,
+            **settings_window.load()}
 commands, messages, speech = queue.Queue(), queue.Queue(), queue.Queue()
 speaking = threading.Event()
 spoken = 0
 pending = None  # (command, deadline)
 
+def voice_lang():
+    return settings["voice"].split("-")[0] or None
+
+def dialect(lang):
+    return settings_window.DIALECTS[lang][settings["dialect_" + lang]]
+
 def say(key, lang, *args):
-    lang = settings["reply"] or lang
+    wanted = settings["reply"] or voice_lang()
+    lang = wanted if wanted in LANGS else lang if wanted is None else "en"
     speech.put((TEXT[key].split("|")[LANGS.index(lang)].format(*args), lang))
 
 def speaker():
@@ -114,14 +131,21 @@ def speaker():
         messages.put("MySystem: " + text)
         speaking.set()
         spoken += 1
-        path = os.path.join(tempfile.gettempdir(), f"mysystem{spoken}.mp3")
         try:
-            voice = VOICES[lang][settings["female"]]
-            asyncio.run(edge_tts.Communicate(text, voice).save(path))
+            voice = VOICES.get(lang, VOICES["en"])[settings["female"]]
+            if lang in settings_window.DIALECTS:
+                voice = dialect(lang)[1 + settings["female"]]
+            if voice_lang() == lang:
+                voice = settings["voice"]
+            rate, pitch = f'{settings["speed"]:+d}%', f'{settings["pitch"]:+d}Hz'
+            name = hashlib.md5((voice + rate + pitch + text).encode()).hexdigest()
+            path = os.path.join(tempfile.gettempdir(), f"mysystem_{name}.mp3")
+            if not os.path.exists(path):
+                asyncio.run(edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(path + ".part"))
+                os.replace(path + ".part", path)
             mci(f'open "{path}" type mpegvideo alias v', None, 0, 0)
             mci("play v wait", None, 0, 0)
             mci("close v", None, 0, 0)
-            os.remove(path)
         except Exception as e:
             messages.put(f"Voice problem: {e}")
         speaking.clear()
@@ -144,10 +168,21 @@ def run(cmd, arg, lang):
             return
         if cmd == "no":
             return say("cancel", lang)
-        obs_hotkey(OBS_KEYS[waiting[0]])
-    elif cmd in ("start stream", "stop stream"):
+        if waiting[0] in OBS_KEYS:
+            obs_hotkey(OBS_KEYS[waiting[0]])
+        else:
+            FEATURES[waiting[0]][2](lang)
+    elif cmd in RISKY:
         pending = (cmd, time.time() + 20)
         return say("confirm", lang)
+    elif cmd in FEATURES:
+        answer = FEATURES[cmd][2](lang)
+        if answer:
+            return speech.put((answer, lang))
+    elif cmd == "type":
+        import pyautogui, pyperclip
+        pyperclip.copy(arg)
+        pyautogui.hotkey("ctrl", "v")
     elif cmd in OBS_KEYS:
         obs_hotkey(OBS_KEYS[cmd])
     elif cmd in MEDIA:
@@ -179,14 +214,17 @@ def run(cmd, arg, lang):
             return speech.put((f.read(), settings["reply"] or lang))
     elif cmd == "exit":
         return messages.put(None)
-    say("done", lang)
+    import winsound
+    winsound.Beep(1200, 90)
 
 def think(data):
-    result = brain.ask(data, settings["reply"],
-                       [c for c in COMMANDS if c not in ("yes", "no", "exit")])
+    result = brain.ask(data, settings["reply"] or voice_lang(),
+                       [c for c in COMMANDS if c not in ("yes", "no", "exit")],
+                       f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
+                       f'When you speak English use {settings["dialect_en"]} phrasing.')
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
-    lang = result.get("lang") if result.get("lang") in LANGS else "en"
+    lang = str(result.get("lang") or "en")[:2]
     if not reply and not actions:
         return
     messages.put("You: " + (result.get("heard") or ""))
@@ -208,7 +246,7 @@ def think(data):
                 t.daemon = True
                 t.start()
             elif kind == "command" and value in COMMANDS and value not in ("yes", "no", "exit"):
-                if value in ("start stream", "stop stream"):
+                if value in RISKY:
                     confirm = value
                 else:
                     run(value, None, lang)
@@ -219,7 +257,7 @@ def think(data):
     if confirm:
         run(confirm, None, lang)  # asks you to say yes
     elif reply:
-        speech.put((reply, settings["reply"] or lang))
+        speech.put((reply, settings["reply"] or voice_lang() or lang))
 
 def worker():
     while True:
@@ -237,19 +275,26 @@ def listen():
     try:
         import speech_recognition as sr
         r = sr.Recognizer()
-        r.pause_threshold = 0.5  # answer sooner after you stop talking
-        pool = ThreadPoolExecutor(4)
+        r.non_speaking_duration = 0.3
+        r.pause_threshold = 0.4  # answer sooner after you stop talking
+        pool = ThreadPoolExecutor(8)
 
         def recognize(audio, lang):
             try:
-                return r.recognize_google(audio, language=STT[lang])
+                return r.recognize_google(audio, language=dialect(lang)[0]
+                                          if lang in settings_window.DIALECTS
+                                          else settings_window.STT[lang])
             except sr.UnknownValueError:
                 return ""
 
-        with sr.Microphone() as mic:
+        with sr.Microphone(device_index=settings["mic_index"]) as mic:
             r.adjust_for_ambient_noise(mic, duration=1)
             messages.put("Mic on.")
             while True:
+                level = settings_window.SENSITIVITY[settings["sensitivity"]]
+                r.dynamic_energy_threshold = level is None
+                if level:
+                    r.energy_threshold = level
                 before = spoken
                 try:
                     audio = r.listen(mic, timeout=2, phrase_time_limit=5)
@@ -259,7 +304,13 @@ def listen():
                 if not settings["mic"] or speaking.is_set() or spoken != before:
                     continue
                 try:
-                    heard = list(pool.map(lambda l: recognize(audio, l), LANGS))
+                    heard = []
+                    jobs = [pool.submit(recognize, audio, l) for l in settings["listen"]]
+                    for job in as_completed(jobs):
+                        heard.append(job.result())
+                        if parse(heard[-1]) and (not settings["wake"] or
+                                re.search(WAKE, heard[-1], re.I)):
+                            break
                 except sr.RequestError:
                     messages.put("No internet for speech.")
                     continue
@@ -330,6 +381,13 @@ if __name__ == "__main__":
     for label, var in (("Mic", mic_on), ("Need 'Jarvis' first", wake)):
         tk.Checkbutton(checks, text=label, variable=var, command=update, bg=BG,
                        fg=FG, selectcolor=BTN).pack(side="left", padx=6)
+    def test_voice():
+        lang = voice_lang() or "en"
+        say("online", lang if lang in LANGS else "en")
+
+    tk.Button(root, text="Settings (mic, voice, languages)", **style,
+              command=lambda: settings_window.open_window(root, settings, test_voice)
+              ).pack(pady=4)
     log = tk.Text(root, height=14, width=46, wrap="word", bg=BG, fg=FG)
     log.pack(padx=8, pady=6, fill="both", expand=True)
     entry = tk.Entry(root, insertbackground=FG, **style)

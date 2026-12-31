@@ -3,7 +3,7 @@ import ctypes, os, random, shutil, subprocess, sys, threading, time
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar,
     QPushButton, QSlider, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
@@ -34,10 +34,17 @@ QProgressBar::chunk { background: #4dffd2; border-radius: 6px; }
 """
 DESIGNS = {  # character -> design name -> how to draw it
     "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3",
-               "Cartoon": anime_girl.AnimeGirl},
-    "Male": {"Hoodie": "m1", "School": "m2", "Cartoon": anime.Anime},
+               "Blonde": "f4", "Brown bun": "f5", "Cartoon": anime_girl.AnimeGirl},
+    "Male": {"Hoodie": "m1", "School": "m2", "Astronaut": "astro", "Pirate": "pirate",
+             "Cartoon": anime.Anime},
+    "Animals": {"Penguin": "penguin", "Bunny": "bunny", "Teddy bear": "teddy",
+                "Frog": "frog", "Turtle": "turtle", "Cow": "cow", "Dino kid": "dino",
+                "Falcon": "falcon", "Lobster captain": "lobster"},
+    "Fun": {"Banana": "banana", "Taco": "taco", "Mushroom": "mushroom",
+            "Avocado": "avocado", "Orange": "orange", "Flashlight": "lantern",
+            "Fish bag": "goldfish"},
     "Blocks": {"Block buddy": blocks.Blocks},
-    "Robot": {"Robot": robot.Robot},
+    "Robot": {"Little robot": robot.Robot, "Green bot": "polybot"},
     "None": {"Rings only": blocks.Empty},
 }
 STATES = {"idle": "Online", "listening": "Listening", "thinking": "Thinking",
@@ -294,6 +301,20 @@ class Window(QMainWindow):
             self.f_design.addItems(list(DESIGNS[who]))
 
         self.f_look.currentTextChanged.connect(fill)
+        preview = label(centre=True)
+        preview.setFixedHeight(230)
+
+        def show(design):
+            kind = DESIGNS[self.f_look.currentText()].get(design)
+            if isinstance(kind, str):
+                picture = QPixmap(os.path.join(self.app.HERE, f"char_{kind}_wave1.png"))
+                preview.setPixmap(picture.scaledToHeight(230, Qt.SmoothTransformation))
+            else:
+                preview.setText("" if kind is None else "Drawn character: press Save to see it")
+
+        self.f_design.currentTextChanged.connect(show)
+        looks.addRow("", preview)
+        show(self.f_design.currentText())
         self.f_ring = combo(looks, "Ring colour", list(robot.RINGS), s["ring"])
         self.f_lively = check(looks, "Moves on its own now and then", s["lively"])
         looks.addRow("", label("Say: wave, dance, cheer, nod. بالعربي: لوح، ارقص، "

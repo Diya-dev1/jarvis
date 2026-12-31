@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -36,7 +37,7 @@ const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6),
 glow.position.set(0, 1.2, -0.6);
 scene.add(glow);
 
-let vrm = null, sign = 1, rest = {}, hipsRest = null, frame = { low: 0.75, high: 1.7 };
+let vrm = null, sign = 1, rest = {}, hipsRest = null, frame = { low: 0.75, high: 1.7 }, armRest = 0;
 const look = new THREE.Object3D();
 scene.add(look);
 const input = { state: "idle", level: 0, move: "", since: 99, called: 99, colour: "#29d3ff",
@@ -89,7 +90,158 @@ function style(s) {
 const BONES = ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder",
   "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand"];
 
+// ---------- any rigless model (for example from Meshy): give it a skeleton ----------
+function segmentDistance(p, a, b) {
+  const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / ab.lengthSq()));
+  return p.distanceTo(a.clone().addScaledVector(ab, t));
+}
+
+async function loadGeneric(url) {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.loadAsync(url);
+  let source = null;
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse(o => { if (o.isMesh && !source) source = o; });
+  const geo = source.geometry.clone();
+  geo.applyMatrix4(source.matrixWorld);
+  geo.computeBoundingBox();
+  const box = geo.boundingBox, size = box.getSize(new THREE.Vector3());
+  const scale = 1.6 / size.y;  // about a person's height, in metres
+  geo.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+  geo.scale(scale, scale, scale);
+  const H = 1.6, pos = geo.attributes.position, n = pos.count, v = new THREE.Vector3();
+  // hands are the points furthest to each side, between waist and shoulder height
+  let left = new THREE.Vector3(), right = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    if (v.y < 0.4 * H || v.y > 0.78 * H) continue;
+    if (v.x > left.x) left.copy(v);
+    if (v.x < right.x) right.copy(v);
+  }
+  const J = {
+    hips: new THREE.Vector3(0, 0.53 * H, 0), spine: new THREE.Vector3(0, 0.61 * H, 0),
+    chest: new THREE.Vector3(0, 0.70 * H, 0), neck: new THREE.Vector3(0, 0.81 * H, 0),
+    head: new THREE.Vector3(0, 0.85 * H, 0),
+    leftUpperArm: new THREE.Vector3(0.085 * H, 0.795 * H, 0), rightUpperArm: new THREE.Vector3(-0.085 * H, 0.795 * H, 0),
+  };
+  // how far forward the arms are: hair hangs behind them, so take the front cluster
+  const depths = [];
+  const lh0 = left.clone().setZ(0), sh0 = new THREE.Vector3(0.085 * H, 0.795 * H, 0);
+  for (let i = 0; i < n; i += 3) {
+    v.fromBufferAttribute(pos, i);
+    if (v.x > 0 && v.z > -0.03 && segmentDistance(v.clone().setZ(0), sh0, lh0) < 0.04 * H) depths.push(v.z);
+  }
+  depths.sort((a, b) => a - b);
+  const armZ = depths.length ? depths[Math.floor(depths.length / 2)] : 0;
+  for (const k of ["leftUpperArm", "rightUpperArm"]) J[k].z = armZ;
+  const lh = left.clone().setZ(armZ), rh = right.clone().setZ(armZ);
+  J.leftLowerArm = J.leftUpperArm.clone().lerp(lh, 0.47);
+  J.rightLowerArm = J.rightUpperArm.clone().lerp(rh, 0.47);
+  J.leftHand = J.leftUpperArm.clone().lerp(lh, 0.86);
+  J.rightHand = J.rightUpperArm.clone().lerp(rh, 0.86);
+  const tip = { leftHand: lh, rightHand: rh };
+  armRest = Math.atan2(J.leftUpperArm.y - lh.y, lh.x - J.leftUpperArm.x);
+  const parent = { spine: "hips", chest: "spine", neck: "chest", head: "neck", leftUpperArm: "chest",
+    rightUpperArm: "chest", leftLowerArm: "leftUpperArm", rightLowerArm: "rightUpperArm",
+    leftHand: "leftLowerArm", rightHand: "rightLowerArm" };
+  const names = Object.keys(J), bones = {};
+  for (const name of names) { bones[name] = new THREE.Bone(); bones[name].name = name; }
+  for (const name of names) {
+    const b = bones[name], p = parent[name];
+    if (p) { bones[p].add(b); b.position.copy(J[name]).sub(J[p]); } else b.position.copy(J[name]);
+  }
+  // skin weights: arms by distance to the arm, the body by height, softly blended
+  const index = names.reduce((m, k, i) => (m[k] = i, m), {});
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  const smooth = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    const w = {};
+    const y = v.y;
+    const hb = smooth(y, 0.80 * H, 0.84 * H) * (v.distanceTo(J.head) < 0.16 * H || v.z > -0.02 ? 1 : 0.35);
+    const nk = smooth(y, 0.76 * H, 0.80 * H) * (1 - hb);
+    const ch = smooth(y, 0.64 * H, 0.70 * H) * (1 - smooth(y, 0.76 * H, 0.80 * H));
+    const sp = smooth(y, 0.56 * H, 0.61 * H) * (1 - smooth(y, 0.64 * H, 0.70 * H));
+    const hp = 1 - smooth(y, 0.56 * H, 0.61 * H);
+    w.head = hb; w.neck = nk; w.chest = ch; w.spine = sp; w.hips = hp;
+    // Arms stay with the chest: guessing arm weights on a scanned dress stretches the
+    // sleeves, so this kind of model moves its body, head and hips instead.
+    for (const side of window.genericArms ? ["left", "right"] : []) {
+      const sx = side === "left" ? 1 : -1;
+      if (v.x * sx < 0.055 * H || v.z < armZ - 0.06 * H) continue;
+      const up = segmentDistance(v, J[side + "UpperArm"], J[side + "LowerArm"]);
+      const low = segmentDistance(v, J[side + "LowerArm"], J[side + "Hand"]);
+      const hand = segmentDistance(v, J[side + "Hand"], tip[side + "Hand"]);
+      const best = Math.min(up, low, hand), reach = 0.055 * H;
+      if (best > reach) continue;
+      const k = 1 - smooth(best, reach * 0.6, reach) ;
+      const total = w.head + w.neck + w.chest + w.spine + w.hips;
+      for (const key of ["head", "neck", "chest", "spine", "hips"]) w[key] *= (1 - k);
+      const part = best === hand ? "Hand" : best === low ? "LowerArm" : "UpperArm";
+      w[side + part] = (w[side + part] || 0) + k * Math.max(total, 1);
+      // soft elbow: share with the neighbour along the arm
+      if (part === "LowerArm" && up < reach * 1.2) w[side + "UpperArm"] = (w[side + "UpperArm"] || 0) + 0.3 * k;
+    }
+    const top = Object.entries(w).filter(e => e[1] > 0.001).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const sum = top.reduce((a, e) => a + e[1], 0) || 1;
+    top.forEach(([k, val], j) => { si[i * 4 + j] = index[k]; sw[i * 4 + j] = val / sum; });
+    if (!top.length) { si[i * 4] = index.hips; sw[i * 4] = 1; }
+  }
+  geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(sw, 4));
+  const mesh = new THREE.SkinnedMesh(geo, source.material);
+  mesh.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(bones.hips);
+  group.add(mesh);
+  group.updateMatrixWorld(true);  // bones must be in place before binding
+  mesh.bind(new THREE.Skeleton(names.map(k => bones[k])));
+  const values = {};
+  window.paintBones = () => {  // test helper: colour each part by the bone that moves it
+    const c = new Float32Array(n * 3), col = new THREE.Color();
+    for (let i = 0; i < n; i++) { col.setHSL((si[i * 4] * 0.137) % 1, 0.9, 0.5); c.set([col.r, col.g, col.b], i * 3); }
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
+    mesh.material = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const hist = {}, P = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      P.fromBufferAttribute(pos, i);
+      const q = P.clone().setZ(0);
+      if (P.x > 0 && segmentDistance(q, J.leftUpperArm, lh) < 0.05) {
+        const key = (Math.round(P.z * 40) / 40).toFixed(3); hist[key] = (hist[key] || 0) + 1;
+      }
+    }
+    return { hist, joints: Object.fromEntries(names.map(k => [k, J[k].toArray().map(x => +x.toFixed(3))])), armRest, lh: lh.toArray(), rh: rh.toArray() };
+  };
+  return {
+    generic: true, scene: group, meta: { metaVersion: "1" }, lookAt: null,
+    humanoid: { getNormalizedBoneNode: b => bones[b] || null, getRawBoneNode: b => bones[b] || null },
+    expressionManager: { getValue: k => values[k] || 0, setValue: (k, x) => { values[k] = x; } },
+    update() {},
+  };
+}
+
 window.load = async (url, styling) => {
+  if (/\.glb$/i.test(url)) {
+    if (vrm) scene.remove(vrm.scene);
+    vrm = await loadGeneric(url);
+    sign = -1;
+    scene.add(vrm.scene);
+    rest = {};
+    for (const b of BONES) {
+      const node = vrm.humanoid.getNormalizedBoneNode(b);
+      if (node) rest[b] = { node, now: new THREE.Quaternion() };
+    }
+    hipsRest = rest.hips.node.position.clone();
+    vrm.scene.updateMatrixWorld(true);
+    const head = new THREE.Vector3(), hips = new THREE.Vector3();
+    rest.head.node.getWorldPosition(head);
+    rest.hips.node.getWorldPosition(hips);
+    frame = { head: head.y + 0.05, hips: hips.y };
+    aim();
+    return "generic";
+  }
+  armRest = 0;
   const loader = new GLTFLoader();
   loader.register(p => new VRMLoaderPlugin(p));
   const gltf = await loader.loadAsync(url);
@@ -292,7 +444,12 @@ function animate(dt) {
   const m = input.move, s = input.since;
   const lengths = { wave: 2.2, dance: 4.0, cheer: 2.5, nod: 1.5 };
   const k = m ? moveAmount(s, lengths[m] || 0) : 0;
-  if (k && m === "wave") {
+  if (k && vrm.generic && (m === "wave" || m === "cheer")) {
+    add("head", 0.04 * k, Math.sin(s * 5) * 0.15 * k, 0.15 * k);
+    add("spine", 0, Math.sin(s * 5) * 0.1 * k, Math.sin(s * 5) * 0.05 * k);
+    if (m === "cheer") lift += Math.abs(Math.sin(s * 7)) * 0.05 * k;
+    face.happy = k;
+  } else if (k && m === "wave") {
     add("rightUpperArm", 0, 0, (ARM_DOWN - 1.3) * k);
     add("rightLowerArm", 0, 0, (2.6 + Math.sin(s * 11) * 0.28) * k);
     add("head", 0, -0.1 * k, 0.1 * k);
@@ -338,7 +495,9 @@ function animate(dt) {
   // put it on the model, smoothly
   const smooth = 1 - Math.exp(-dt * 10);
   for (const b in rest) {
-    const [x, y, z] = pose[b] || [0, 0, 0];
+    let [x, y, z] = pose[b] || [0, 0, 0];
+    if (b === "leftUpperArm") z -= armRest;  // a model made in A-pose, not T-pose
+    if (b === "rightUpperArm") z += armRest;
     euler.set(x * sign, y, z * sign);
     goal.setFromEuler(euler);
     rest[b].now.slerp(goal, smooth);

@@ -66,7 +66,8 @@ DESIGNS = {
     "Hologram": {"Globe": globe.Globe},
     "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3", "Blonde": "f4",
                "Brown bun": "f5", "Ruby qipao": "f6", "Silver hair": "f8",
-               "Gamer pink": "g1", "Gamer violet": "g3", "Gamer mint": "g5"},
+               "Gamer pink": "g1", "Gamer violet": "g3", "Gamer mint": "g5",
+               "Gothic (yours)": "goth"},
     "Male": {"Hoodie": "m1", "School": "m2",
              "Gamer silver": "g2", "Gamer blue": "g4", "Gamer red": "g6"},
     "Blocks": {"Block buddy": blocks.Blocks},
@@ -661,6 +662,13 @@ class Window(QMainWindow):
         args = (self.app.current_look, lambda: self.app.called_at)
         if isinstance(kind, str) and self.wants_live(kind) and live3d.has(kind):
             widget = live3d.Live3D(*args, kind, self.settings.get("full", False))
+        elif isinstance(kind, str) and not os.path.exists(
+                os.path.join(self.app.HERE, f"char_{kind}_calm.png")):
+            if self.wants_live(kind):
+                live3d.fetch(kind, self.model_ready)
+            self.app.messages.put("This character's files are not on this PC yet. Put the model "
+                                  f"file in the Jarvis folder as {live3d.MODELS.get(kind, ('?',))[0]}.")
+            widget = globe.Globe(*args)
         elif isinstance(kind, str):
             if self.wants_live(kind):
                 self.app.messages.put("Downloading the live 3D model (once, about 7 MB)...")

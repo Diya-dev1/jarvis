@@ -2,7 +2,8 @@
 and dances, drawn every frame by three.js inside the window.
 
 Needs PySide6-Addons (Qt WebEngine). The models are VRoid sample models
-released as CC0; each one is downloaded once, the first time it is chosen."""
+released as CC0, plus your own Meshy model; each one is downloaded once, the first
+time it is chosen."""
 import functools, http.server, json, os, threading, time, urllib.request
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
@@ -23,7 +24,8 @@ MODELS = {"f1": ("char_f1.vrm", None), "f2": ("char_f2.vrm", None),
           "f3": ("char_f3.vrm", None), "f4": ("char_f4.vrm", None),
           "f5": ("char_f5.vrm", None), "f6": ("char_f6.vrm", None),
           "f8": ("char_f2.vrm", {"hair": [215, 220, 235], "cloth": [120, 45, 65]}),
-          "m1": ("char_m1.vrm", None), "m2": ("char_m2.vrm", None)}
+          "m1": ("char_m1.vrm", None), "m2": ("char_m2.vrm", None),
+          "goth": ("char_goth.glb", None)}  # your own Meshy model: body moves, no face rig
 SERVED = {"live3d.html", "live3d.js"} | {m for m, _ in MODELS.values()}
 downloading = set()
 server_port = None

@@ -1,4 +1,4 @@
-"""MySystem v23. Keep ui.py, globe.py, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v24. Keep ui.py, globe.py, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -422,14 +422,24 @@ def worker():
         finally:
             thinking.clear()
 
+mic_reads = 0
+
+def mic_watchdog():
+    """Some PCs have many sound devices; the default one may send nothing at all."""
+    time.sleep(6)
+    if mic_reads == 0:
+        messages.put("Mic problem: the chosen microphone sends no sound. "
+                     "Open Settings > Microphone, pick your real mic, Save and restart.")
+
 class Tap:
     """Passes mic audio through and remembers how loud it is."""
     def __init__(self, stream):
         self.stream = stream
 
     def read(self, size):
-        global mic_level, mic_peak
+        global mic_level, mic_peak, mic_reads
         data = self.stream.read(size)
+        mic_reads += 1
         samples = array("h", data)
         rms = (sum(x * x for x in samples) / max(len(samples), 1)) ** 0.5
         mic_level = min(1.0, rms / 3000)
@@ -507,6 +517,7 @@ def listen():
 
         with sr.Microphone(device_index=settings["mic_index"]) as mic:
             mic.stream = Tap(mic.stream)
+            threading.Thread(target=mic_watchdog, daemon=True).start()
             r.adjust_for_ambient_noise(mic, duration=1)
             messages.put("Mic on.")
             while True:

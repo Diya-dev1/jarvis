@@ -1,4 +1,4 @@
-"""MySystem v24. Keep ui.py, globe.py, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v25. Keep ui.py, globe.py, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -424,6 +424,16 @@ def worker():
 
 mic_reads = 0
 
+def louder(audio, sr):
+    """Quiet mics: raise the recording so its loudest point is clear for Google."""
+    samples = array("h", audio.frame_data)
+    peak = max((abs(x) for x in samples), default=0)
+    if not 0 < peak < 12000:
+        return audio
+    gain = min(20.0, 16000 / peak)
+    samples = array("h", (max(-32768, min(32767, int(x * gain))) for x in samples))
+    return sr.AudioData(samples.tobytes(), audio.sample_rate, audio.sample_width)
+
 def mic_watchdog():
     """Some PCs have many sound devices; the default one may send nothing at all."""
     time.sleep(6)
@@ -442,7 +452,7 @@ class Tap:
         mic_reads += 1
         samples = array("h", data)
         rms = (sum(x * x for x in samples) / max(len(samples), 1)) ** 0.5
-        mic_level = min(1.0, rms / 3000)
+        mic_level = min(1.0, rms / 1500)
         mic_peak = max(mic_peak, rms)
         return data
 
@@ -465,6 +475,7 @@ def understand():
 
     while True:
         audio, loud = heard_audio.get()
+        audio = louder(audio, sr)
         thinking.set()
         try:
             heard = []

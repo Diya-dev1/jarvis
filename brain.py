@@ -19,13 +19,18 @@ Return only JSON: {"heard": str, "lang": "en"|"ar"|"ja"|"sw",
 "reply": what you say out loud, "actions": [{"type": str, "value": str, "source": str}]}
 Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
-timer (minutes), note (text).
+timer (minutes), note (text), todo (task text),
+reminder (value is "minutes|what to remind about").
 Add actions only when the user asks for them.
 Do exactly what was asked, nothing more. source is only for what the user named:
 steam or epic for a game, chrome, edge or firefox for a link; otherwise "".
 The app asks the user itself when there are several ways, so never guess one.
 Wait-words like um or يعني are not part of the request.
-The reply is read aloud: plain sentences, no emojis, lists or symbols."""
+The reply is read aloud: plain sentences, no emojis, lists or symbols.
+Answer the question first, without repeating it or announcing what you will do.
+Write Arabic in Arabic letters with short, simple sentences and correct spelling,
+numbers written as words, and no English words unless they are names.
+If the audio is unclear but clearly meant for you, ask them to say it again."""
 
 def has_key():
     return os.path.exists(KEY_FILE)

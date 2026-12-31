@@ -1,8 +1,7 @@
-"""Settings: microphone, listening languages and any free voice."""
+"""Settings window with tabs, saved in your user folder."""
 import asyncio, json, os, threading
 import tkinter as tk
 from tkinter import ttk
-
 FILE = os.path.join(os.path.expanduser("~"), "mysystem_settings.json")
 STT = {"en": "en-US", "ar": "ar-OM", "ja": "ja-JP", "sw": "sw-KE", "hi": "hi-IN",
        "ur": "ur-PK", "fr": "fr-FR", "es": "es-ES", "tr": "tr-TR", "ko": "ko-KR"}
@@ -31,8 +30,16 @@ DIALECTS = {
 SENSITIVITY = {"Auto": None, "High (quiet room)": 150, "Normal": 350,
                "Low (noisy, gaming)": 900}
 DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
-            "sensitivity": "Auto", "listen": ["en", "ar"],
-            "pause": 9, "human": True, "dialect_ar": "Omani", "dialect_en": "American"}
+            "sensitivity": "Auto", "listen": ["en", "ar"], "pause": 9,
+            "human": True, "female": 0, "reply_name": "Same as me",
+            "wake": False, "dialect_ar": "Omani", "dialect_en": "American"}
+NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
+         "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
+         "tr": "Türkçe", "ko": "한국어"}
+REPLIES = ["Same as me", "English", "العربية", "日本語", "Kiswahili"]
+BG, CARD, FG, DIM, ACCENT = "#06121a", "#0d212d", "#e6fbff", "#7ea6b5", "#2bb8d9"
+STARTUP = os.path.join(os.environ.get("APPDATA", ""),
+                       r"Microsoft\Windows\Start Menu\Programs\Startup", "MySystem.bat")
 
 def load():
     try:
@@ -41,82 +48,156 @@ def load():
     except (OSError, ValueError):
         return dict(DEFAULTS)
 
-def open_window(root, settings, preview):
+def set_startup(on):
+    here = os.path.dirname(os.path.abspath(__file__))
+    if on:
+        with open(STARTUP, "w", encoding="mbcs") as f:
+            f.write(f'@echo off\ncall "{os.path.join(here, "MySystem.bat")}"\n')
+    elif os.path.exists(STARTUP):
+        os.remove(STARTUP)
+
+def open_window(root, settings, preview, mic_level):
     import speech_recognition as sr
     win = tk.Toplevel(root)
-    win.title("MySystem Settings")
-    pad = {"padx": 8, "pady": 3, "fill": "x"}
+    win.title("MySystem settings")
+    win.configure(bg=BG)
+    win.resizable(False, False)
+    style = ttk.Style(win)
+    style.theme_use("clam")
+    style.configure("TNotebook", background=BG, borderwidth=0)
+    style.configure("TNotebook.Tab", background=CARD, foreground=DIM, padding=(14, 7))
+    style.map("TNotebook.Tab", background=[("selected", ACCENT)],
+              foreground=[("selected", "#02121a")])
+    book = ttk.Notebook(win)
+    book.pack(padx=12, pady=12, fill="both")
 
-    def combo(label, values, current):
-        tk.Label(win, text=label, anchor="w").pack(**pad)
-        box = ttk.Combobox(win, values=values, state="readonly", width=44)
+    def tab(title):
+        frame = tk.Frame(book, bg=BG, padx=16, pady=10)
+        book.add(frame, text=title)
+        return frame
+
+    def label(parent, text, colour=FG):
+        tk.Label(parent, text=text, bg=BG, fg=colour, anchor="w",
+                 justify="left", wraplength=380).pack(fill="x", pady=(8, 2))
+
+    def combo(parent, text, values, current):
+        label(parent, text)
+        box = ttk.Combobox(parent, values=values, state="readonly", width=46)
         box.set(current)
-        box.pack(**pad)
+        box.pack(fill="x")
         return box
 
-    mics = ["Default"] + [f"{i}: {n}" for i, n in
-                          enumerate(sr.Microphone.list_microphone_names())]
-    index = settings["mic_index"]
-    mic = combo("Microphone (restart to apply)", mics,
-                "Default" if index is None else mics[min(index + 1, len(mics) - 1)])
-    sens = combo("Mic sensitivity", list(SENSITIVITY), settings["sensitivity"])
-    tk.Label(win, text="I speak (fewer = faster, less internet)").pack(**pad)
-    grid = tk.Frame(win)
-    grid.pack(**pad)
-    langs = {c: tk.BooleanVar(value=c in settings["listen"]) for c in STT}
-    for i, (code, var) in enumerate(langs.items()):
-        tk.Checkbutton(grid, text=code, variable=var).grid(row=i // 5, column=i % 5)
+    def check(parent, text, value):
+        var = tk.BooleanVar(value=value)
+        tk.Checkbutton(parent, text=text, variable=var, bg=BG, fg=FG, anchor="w",
+                       selectcolor=CARD, activebackground=BG, highlightthickness=0,
+                       activeforeground=FG).pack(fill="x", pady=3)
+        return var
 
-    dialect_ar = combo("Arabic dialect", list(DIALECTS["ar"]), settings["dialect_ar"])
-    dialect_en = combo("English accent", list(DIALECTS["en"]), settings["dialect_en"])
-    voice = combo("Voice (empty = automatic)", [""], settings["voice"])
-    search = tk.Entry(win)
-    tk.Label(win, text="Filter voices, e.g. ar, ja, female", anchor="w").pack(**pad)
-    search.pack(**pad)
+    def scale(parent, text, low, high, value):
+        label(parent, text)
+        s = tk.Scale(parent, from_=low, to=high, orient="horizontal", bg=BG, fg=FG,
+                     troughcolor=CARD, highlightthickness=0, activebackground=ACCENT)
+        s.set(value)
+        s.pack(fill="x")
+        return s
+
+    voice_tab, mic_tab = tab("Voice"), tab("Microphone")
+    lang_tab, general = tab("Language"), tab("General")
+
+    human = check(voice_tab, "Human-like voice (Gemini, takes a bit longer)",
+                  settings["human"])
+    gender = combo(voice_tab, "Voice type", ["Male", "Female"],
+                   "Female" if settings["female"] else "Male")
+    voice = combo(voice_tab, "Microsoft voice (leave empty for automatic)", [""],
+                  settings["voice"])
+    label(voice_tab, "Search voices, for example: ar female", DIM)
+    search = tk.Entry(voice_tab, bg=CARD, fg=FG, insertbackground=FG, relief="flat")
+    search.pack(fill="x", ipady=4)
+    speed = scale(voice_tab, "Speed", -40, 40, settings["speed"])
+    pitch = scale(voice_tab, "Pitch", -40, 40, settings["pitch"])
     voices = []
 
     def show(*_):
         words = search.get().lower().split()
-        voice["values"] = [""] + [name for name, info in voices
-                                  if all(w in info for w in words)]
+        voice["values"] = [""] + [n for n, info in voices
+                                  if all(w in info.split() for w in words)]
 
     def fetch():
-        import edge_tts
-        for v in asyncio.run(edge_tts.list_voices()):
-            voices.append((v["ShortName"], (v["ShortName"] + " " + v["Gender"]).lower().replace("-", " ")))
-        win.after(0, show)
+        try:
+            import edge_tts
+            for v in asyncio.run(edge_tts.list_voices()):
+                info = (v["ShortName"] + " " + v["Gender"]).lower().replace("-", " ")
+                voices.append((v["ShortName"], info))
+        except Exception:
+            pass  # offline: the list stays empty
 
     search.bind("<KeyRelease>", show)
+    voice.configure(postcommand=show)
     threading.Thread(target=fetch, daemon=True).start()
 
-    def scale(label, key):
-        s = tk.Scale(win, label=label, from_=-40, to=40, orient="horizontal")
-        s.set(settings[key])
-        s.pack(**pad)
-        return s
+    mics = ["Default"] + [f"{i}: {n}" for i, n in
+                          enumerate(sr.Microphone.list_microphone_names())]
+    index = settings["mic_index"]
+    mic = combo(mic_tab, "Microphone (restart after changing)", mics,
+                "Default" if index is None else mics[min(index + 1, len(mics) - 1)])
+    label(mic_tab, "Mic test: talk and the bar should move")
+    meter = ttk.Progressbar(mic_tab, maximum=100)
+    meter.pack(fill="x")
 
-    speed, pitch = scale("Speed", "speed"), scale("Pitch", "pitch")
-    wait = tk.Scale(win, label="Wait after I stop talking (tenths of a second)",
-                    from_=4, to=20, orient="horizontal")
-    wait.set(settings["pause"])
-    wait.pack(**pad)
+    def pulse():
+        if meter.winfo_exists():
+            meter["value"] = mic_level() * 100
+            win.after(60, pulse)
 
-    human = tk.BooleanVar(value=settings["human"])
-    tk.Checkbutton(win, text="Human-like voice (Gemini, a bit slower)",
-                   variable=human).pack(**pad)
+    pulse()
+    sens = combo(mic_tab, "Sensitivity", list(SENSITIVITY), settings["sensitivity"])
+    wait = scale(mic_tab, "Wait after I stop talking (tenths of a second)", 4, 20,
+                 settings["pause"])
+    wake = check(mic_tab, "Only answer when I say 'Jarvis'", settings["wake"])
+
+    dialect_ar = combo(lang_tab, "Arabic dialect", list(DIALECTS["ar"]),
+                       settings["dialect_ar"])
+    dialect_en = combo(lang_tab, "English accent", list(DIALECTS["en"]),
+                       settings["dialect_en"])
+    reply = combo(lang_tab, "Answer me in", REPLIES, settings["reply_name"])
+    label(lang_tab, "Languages I speak (fewer is faster)")
+    grid = tk.Frame(lang_tab, bg=BG)
+    grid.pack(fill="x")
+    langs = {}
+    for i, code in enumerate(STT):
+        langs[code] = tk.BooleanVar(value=code in settings["listen"])
+        tk.Checkbutton(grid, text=NAMES[code], variable=langs[code], bg=BG, fg=FG,
+                       selectcolor=CARD, activebackground=BG, activeforeground=FG, highlightthickness=0
+                       ).grid(row=i // 3, column=i % 3, sticky="w", padx=6)
+
+    startup = check(general, "Open MySystem when Windows starts", os.path.exists(STARTUP))
+    label(general, "Your AI key stays in mysystem_key.txt in your user folder.", DIM)
 
     def save(test=False):
         chosen = mic.get()
         settings.update(
-            voice=voice.get(), speed=speed.get(), pitch=pitch.get(), pause=wait.get(), human=human.get(),
-            sensitivity=sens.get(),
-            dialect_ar=dialect_ar.get(), dialect_en=dialect_en.get(),
+            voice=voice.get(), speed=speed.get(), pitch=pitch.get(),
+            human=human.get(), female=int(gender.get() == "Female"),
             mic_index=None if chosen == "Default" else int(chosen.split(":")[0]),
+            sensitivity=sens.get(), pause=wait.get(), wake=wake.get(),
+            dialect_ar=dialect_ar.get(), dialect_en=dialect_en.get(),
+            reply_name=reply.get(),
             listen=[c for c, v in langs.items() if v.get()] or ["en"])
         with open(FILE, "w", encoding="utf-8") as f:
             json.dump({k: settings[k] for k in DEFAULTS}, f)
+        try:
+            set_startup(startup.get())
+        except OSError:
+            pass
         if test:
             preview()
+        else:
+            win.destroy()
 
-    tk.Button(win, text="Save and test voice", command=lambda: save(True)).pack(**pad)
-    tk.Button(win, text="Save", command=save).pack(**pad)
+    buttons = tk.Frame(win, bg=BG)
+    buttons.pack(fill="x", padx=12, pady=(0, 12))
+    for text, command in (("Save", save), ("Save and hear voice", lambda: save(True))):
+        tk.Button(buttons, text=text, command=command, bg=CARD, fg=FG, bd=0,
+                  activebackground=ACCENT, padx=16, pady=7,
+                  cursor="hand2").pack(side="right", padx=4)

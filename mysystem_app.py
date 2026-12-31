@@ -1,11 +1,13 @@
-"""MySystem v9. Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v11. Keep assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from array import array
+import subprocess, urllib.request
 from datetime import datetime
 from urllib.parse import quote_plus
 
+import assistant
 import brain
 import human_voice
 import orb
@@ -49,6 +51,7 @@ COMMANDS = {
  "exit": "exit;goodbye|مع السلامه|さようなら|kwaheri",
 }
 PREFIX = {  # commands followed by free text
+ "add task": assistant.PREFIXES,
  "type": ["type ", "اكتب "],
     "search": ["search ", "ابحث عن ", "検索", "tafuta "],
  "note": ["note ", "ملاحظه ", "ملاحظة ", "メモして", "andika "],
@@ -127,7 +130,8 @@ def parse(text):
     for cmd, prefixes in PREFIX.items():
         for i, p in enumerate(prefixes):
             if text.lower().startswith(p):
-                lang = LANGS[min(i, 3)] if cmd == "search" else ["en", "ar", "ar", "ja", "sw"][i]
+                lang = (LANGS[min(i, 3)] if cmd == "search" else ["en", "ar", "ar"][i]
+                        if cmd == "add task" else ["en", "ar", "ar", "ja", "sw"][i])
                 return cmd, text[len(p):].strip(), lang
 
 settings = {"reply": None, "female": 0, "wake": False, "mic": True,
@@ -137,6 +141,9 @@ speaking = threading.Event()
 spoken = 0
 thinking = threading.Event()
 mic_level = 0.0
+mic_peak = 0.0  # loudest moment of the current sentence
+heard_audio = queue.Queue()
+preparing = threading.Event()
 voice_wave = None  # (start time, loudness list) while a natural voice plays
 pending = None  # (command, deadline)
 
@@ -153,6 +160,8 @@ def say(key, lang, *args):
 
 def natural(text, lang):
     style = "warm, relaxed, like a friend chatting, natural pauses, not an announcer"
+    if lang == "ar":
+        style += ", pronounce every Arabic word clearly and do not rush"
     if lang in settings_window.DIALECTS:
         style += f', {settings["dialect_" + lang]} {"Arabic" if lang == "ar" else "English"} accent'
     female = settings["female"]
@@ -173,9 +182,7 @@ def speaker():
     mci = ctypes.windll.winmm.mciSendStringW
     while True:
         text, lang = speech.get()
-        messages.put("MySystem: " + text)
-        speaking.set()
-        spoken += 1
+        preparing.set()
         try:
             voice = VOICES.get(lang, VOICES["en"])[settings["female"]]
             if lang in settings_window.DIALECTS:
@@ -186,12 +193,18 @@ def speaker():
             path, levels = None, None
             if settings["human"] and not settings["voice"]:
                 path, levels = natural(text, lang)
+                if not path:
+                    messages.put("Voice: Microsoft (" + human_voice.problem + ")")
             if not path:
                 name = hashlib.md5((voice + rate + pitch + text).encode()).hexdigest()
                 path = os.path.join(tempfile.gettempdir(), f"mysystem_{name}.mp3")
                 if not os.path.exists(path):
                     asyncio.run(edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(path + ".part"))
                     os.replace(path + ".part", path)
+            messages.put("MySystem: " + text)
+            preparing.clear()
+            speaking.set()
+            spoken += 1
             voice_wave = (time.time(), levels)
             mci(f'open "{path}" type mpegvideo alias v', None, 0, 0)
             mci("play v wait", None, 0, 0)
@@ -199,6 +212,7 @@ def speaker():
             voice_wave = None
         except Exception as e:
             messages.put(f"Voice problem: {e}")
+        preparing.clear()
         speaking.clear()
 
 def obs_hotkey(key):
@@ -269,6 +283,8 @@ def run(cmd, arg, lang):
         t.daemon = True
         t.start()
         return say("timer", lang, arg)
+    elif cmd == "add task":
+        assistant.add(arg)
     elif cmd == "note":
         with open(NOTES, "a", encoding="utf-8") as f:
             f.write(arg + "\n")
@@ -306,6 +322,13 @@ def think(data):
             elif kind == "note":
                 with open(NOTES, "a", encoding="utf-8") as f:
                     f.write(value + "\n")
+            elif kind == "todo":
+                assistant.add(value)
+            elif kind == "reminder":
+                minutes, _, about = value.partition("|")
+                t = threading.Timer(float(minutes) * 60, speech.put, [(about, lang)])
+                t.daemon = True
+                t.start()
             elif kind == "timer":
                 t = threading.Timer(float(value) * 60, say, ["timeup", lang])
                 t.daemon = True
@@ -351,30 +374,70 @@ class Tap:
         self.stream = stream
 
     def read(self, size):
-        global mic_level
+        global mic_level, mic_peak
         data = self.stream.read(size)
         samples = array("h", data)
         rms = (sum(x * x for x in samples) / max(len(samples), 1)) ** 0.5
         mic_level = min(1.0, rms / 3000)
+        mic_peak = max(mic_peak, rms)
         return data
 
     def __getattr__(self, name):
         return getattr(self.stream, name)
 
+def understand():
+    pool = ThreadPoolExecutor(8)
+    import speech_recognition as sr
+    r = sr.Recognizer()
+
+    def recognize(audio, lang):
+        try:
+            return r.recognize_google(audio, language=dialect(lang)[0]
+                                      if lang in settings_window.DIALECTS
+                                      else settings_window.STT[lang])
+        except sr.UnknownValueError:
+            return ""
+
+    while True:
+        audio, loud = heard_audio.get()
+        thinking.set()
+        try:
+            heard = []
+            jobs = [pool.submit(recognize, audio, l) for l in settings["listen"]]
+            for job in as_completed(jobs):
+                heard.append(job.result())
+                if parse(heard[-1]) and (not settings["wake"] or
+                        re.search(WAKE, heard[-1], re.I)):
+                    break
+        except Exception as e:
+            messages.put(f"No internet for speech ({type(e).__name__}).")
+            thinking.clear()
+            continue
+        raw = any(heard)
+        if settings["wake"]:
+            heard = [h if re.search(WAKE, h, re.I) else "" for h in heard]
+        found = next(filter(None, map(parse, heard)), None)
+        seconds = len(audio.frame_data) / (audio.sample_rate * audio.sample_width)
+        # Google found no words but someone clearly spoke: let the AI listen
+        unclear = not raw and loud and seconds > 1.2 and not settings["wake"]
+        if found:
+            messages.put("You: " + next(h for h in heard if parse(h)))
+            commands.put(found)
+        elif brain.has_key() and (any(heard) or unclear):
+            commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
+        elif any(heard):
+            messages.put("Heard: " + " / ".join(h for h in heard if h))
+        else:
+            messages.put("I didn't catch that.")
+        thinking.clear()
+
 def listen():
+    global mic_peak
     try:
         import speech_recognition as sr
         r = sr.Recognizer()
-        r.non_speaking_duration = 0.3  # answer sooner after you stop talking
-        pool = ThreadPoolExecutor(8)
-
-        def recognize(audio, lang):
-            try:
-                return r.recognize_google(audio, language=dialect(lang)[0]
-                                          if lang in settings_window.DIALECTS
-                                          else settings_window.STT[lang])
-            except sr.UnknownValueError:
-                return ""
+        r.non_speaking_duration = 0.3
+        r.dynamic_energy_ratio = 1.3
 
         with sr.Microphone(device_index=settings["mic_index"]) as mic:
             mic.stream = Tap(mic.stream)
@@ -383,39 +446,18 @@ def listen():
             while True:
                 level = settings_window.SENSITIVITY[settings["sensitivity"]]
                 r.dynamic_energy_threshold = level is None
-                if level:
-                    r.energy_threshold = level
+                # never let room noise push the bar so high that speech is missed
+                r.energy_threshold = level or min(max(r.energy_threshold, 60), 700)
                 r.pause_threshold = settings["pause"] / 10
-                before = spoken
+                before, mic_peak = spoken, 0
                 try:
-                    audio = r.listen(mic, timeout=2, phrase_time_limit=15)
+                    audio = r.listen(mic, timeout=3, phrase_time_limit=15)
                 except sr.WaitTimeoutError:
                     continue
                 # skip if the mic is off or it heard our own voice
                 if not settings["mic"] or speaking.is_set() or spoken != before:
                     continue
-                try:
-                    heard = []
-                    jobs = [pool.submit(recognize, audio, l) for l in settings["listen"]]
-                    for job in as_completed(jobs):
-                        heard.append(job.result())
-                        if parse(heard[-1]) and (not settings["wake"] or
-                                re.search(WAKE, heard[-1], re.I)):
-                            break
-                except sr.RequestError:
-                    messages.put("No internet for speech.")
-                    continue
-                raw = any(heard)
-                if settings["wake"]:
-                    heard = [h if re.search(WAKE, h, re.I) else "" for h in heard]
-                found = next(filter(None, map(parse, heard)), None)
-                if found:
-                    messages.put("You: " + next(h for h in heard if parse(h)))
-                    commands.put(found)
-                elif brain.has_key() and raw and (not settings["wake"] or any(heard)):
-                    commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
-                elif any(heard):
-                    messages.put("Heard: " + " / ".join(h for h in heard if h))
+                heard_audio.put((audio, mic_peak > r.energy_threshold * 2))
     except Exception as e:
         messages.put(f"Mic problem: {e}")
 
@@ -429,25 +471,40 @@ def send(text):
     else:
         say("unknown", "en")
 
+def show_text(text):
+    """Arabic reads right to left, so its punctuation lands on the correct side."""
+    if re.search("[\u0600-\u06ff]", text):
+        return "\u200f" + text + "\u200f"
+    return text
+
 def current_look():
-    """Which mood the circle is in, and how strong."""
+    """Which mood the HUD is in, and how strong."""
     if speaking.is_set():
         if voice_wave and voice_wave[1]:
             i = int((time.time() - voice_wave[0]) * 30)
             return "speaking", voice_wave[1][i] if i < len(voice_wave[1]) else 0
         t = time.time()
-        return "speaking", 0.25 + 0.25 * abs(math.sin(t * 7) * math.sin(t * 2.3))
-    if thinking.is_set():
-        return "thinking", 0
+        return "speaking", 0.3 + 0.5 * abs(math.sin(t * 7) * math.sin(t * 2.3))
+    if thinking.is_set() or preparing.is_set():
+        return "thinking", 0.1
     if not settings["mic"]:
         return "muted", 0
-    return ("listening", mic_level) if mic_level > 0.08 else ("idle", 0)
+    return ("listening", mic_level) if mic_level > 0.04 else ("idle", 0)
+
+def version():
+    try:
+        with open(os.path.join(HERE, "version.txt")) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
 
 def animate():
+    settings["reply"] = REPLY_CHOICES[settings["reply_name"]]
     state, level = current_look()
-    circle.draw(state, level)
-    status.config(text={"idle": "Ready", "listening": "Listening", "muted": "Mic off",
-                        "thinking": "Thinking", "speaking": "Speaking"}[state])
+    hud.draw(state, level)
+    status.config(text={"idle": "Online", "listening": "Listening", "muted": "Mic off",
+                        "thinking": "Processing", "speaking": "Speaking"}[state])
+    clock.config(text=datetime.now().strftime("%H:%M"))
     root.after(33, animate)
 
 def poll():
@@ -458,92 +515,139 @@ def poll():
         log.insert("end", msg + "\n")
         log.see("end")
         if msg.startswith("You: "):
-            heard_line.config(text=msg[5:])
+            heard_line.config(text=show_text(msg[5:][:120]))
             reply_line.config(text="")
         elif msg.startswith("MySystem: "):
-            reply_line.config(text=msg[10:][:220])
+            reply_line.config(text=show_text(msg[10:][:220]))
+        elif msg.startswith("Voice: "):
+            engine_line.config(text=msg)
         elif msg != "Mic on.":
-            reply_line.config(text=msg[:220])
+            heard_line.config(text=show_text(msg[:220]))
     root.after(100, poll)
 
+def check_update():
+    """Runs in the background and only reports; you press the button to install."""
+    global newest
+    try:
+        url = "https://raw.githubusercontent.com/Diya-dev1/jarvis/main/version.txt"
+        with urllib.request.urlopen(url, timeout=8) as r:
+            newest = int(r.read().decode("utf-8-sig").strip())
+    except (OSError, ValueError):
+        newest = -1
+
+HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+newest = None
+
 if __name__ == "__main__":
-    BG, FG, DIM, BTN = orb.BG, "#eef4ff", "#7d89a8", "#141a2b"
+    BG, FG, DIM, BTN, ACCENT = orb.BG, "#e6fbff", "#6f97a8", "#0b1d28", "#2bb8d9"
+    settings["reply"] = REPLY_CHOICES[settings["reply_name"]]
     root = tk.Tk()
     root.title("MySystem")
     root.configure(bg=BG)
-    root.minsize(400, 640)
-    style = {"bg": BTN, "fg": FG, "activebackground": "#222b45", "bd": 0, "highlightthickness": 0,
-             "activeforeground": FG, "font": ("Segoe UI", 10), "cursor": "hand2"}
-    HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    root.minsize(420, 680)
     try:
         root.iconbitmap(default=os.path.join(HERE, "mysystem.ico"))
     except tk.TclError:
         pass
 
-    circle = orb.Orb(root)
-    circle.pack(pady=(16, 0))
-    status = tk.Label(root, bg=BG, fg=DIM, font=("Segoe UI", 10))
+    def button(parent, text, command, **kw):
+        options = {"bg": BTN, "fg": FG, "bd": 0, "activebackground": ACCENT,
+                   "activeforeground": BG, "highlightthickness": 1,
+                   "highlightbackground": "#17465a", "cursor": "hand2",
+                   "font": ("Segoe UI", 10), "padx": 10, "pady": 6, **kw}
+        return tk.Button(parent, text=text, command=command, **options)
+
+    top = tk.Frame(root, bg=BG)
+    top.pack(fill="x", padx=18, pady=(12, 0))
+    tk.Label(top, text="MySystem", bg=BG, fg=FG,
+             font=("Segoe UI Semibold", 14)).pack(side="left")
+    clock = tk.Label(top, bg=BG, fg=ACCENT, font=("Consolas", 13))
+    clock.pack(side="right")
+
+    hud = orb.Orb(root)
+    hud.pack(pady=(6, 0))
+    status = tk.Label(root, bg=BG, fg=ACCENT, font=("Segoe UI Semibold", 11))
     status.pack()
-    heard_line = tk.Label(root, bg=BG, fg=DIM, font=("Segoe UI", 11), wraplength=360)
-    heard_line.pack(pady=(14, 4), padx=16)
-    reply_line = tk.Label(root, bg=BG, fg=FG, font=("Segoe UI", 15), wraplength=360)
+    heard_line = tk.Label(root, bg=BG, fg=DIM, font=("Segoe UI", 13), wraplength=380)
+    heard_line.pack(pady=(10, 4), padx=16)
+    reply_line = tk.Label(root, bg=BG, fg=FG, font=("Segoe UI", 17), wraplength=380)
     reply_line.pack(padx=16)
 
+    foot = tk.Frame(root, bg=BG)
+    foot.pack(side="bottom", fill="x", padx=18, pady=(0, 8))
+    engine_line = tk.Label(foot, bg=BG, fg=DIM, font=("Segoe UI", 8))
+    engine_line.pack(side="left")
     bottom = tk.Frame(root, bg=BG)
-    bottom.pack(side="bottom", pady=14)
-    more = tk.Frame(root, bg=BG)  # typing, history and quick choices
-
-    reply = tk.StringVar(value="Same as me")
-    voice = tk.StringVar(value="Male")
-    mic_on, wake = tk.BooleanVar(value=True), tk.BooleanVar(value=False)
-
-    def update(*_):
-        settings.update(reply=REPLY_CHOICES[reply.get()], mic=mic_on.get(),
-                        female=int(voice.get() == "Female"), wake=wake.get())
-
-    bar = tk.Frame(more, bg=BG)
-    bar.pack()
-    for label, var, options in (("Reply", reply, list(REPLY_CHOICES)),
-                                ("Voice", voice, ["Male", "Female"])):
-        tk.Label(bar, text=label, bg=BG, fg=DIM).pack(side="left")
-        menu = tk.OptionMenu(bar, var, *options, command=update)
-        menu.config(**style)
-        menu.pack(side="left", padx=4)
-    tk.Checkbutton(more, text="Need 'Jarvis' first", variable=wake, command=update,
-                   bg=BG, fg=DIM, selectcolor=BTN, activebackground=BG).pack()
-    log = tk.Text(more, height=6, width=44, wrap="word", bg=BTN, fg=DIM, bd=0)
+    bottom.pack(side="bottom", pady=8)
+    quick = tk.Frame(root, bg=BG)
+    quick.pack(side="bottom")
+    for text, cmd in (("Briefing", "briefing"), ("Prayer times", "prayer times"),
+                      ("Game mode", "gaming mode"), ("My tasks", "read todo")):
+        button(quick, text, lambda c=cmd: commands.put((c, None, "en")),
+               font=("Segoe UI", 9), padx=8, pady=3).pack(side="left", padx=3)
+    more = tk.Frame(root, bg=BG)  # typing and history
+    log = tk.Text(more, height=6, width=46, wrap="word", bg=BTN, fg=DIM, bd=0)
     log.pack(padx=12, pady=6)
     entry = tk.Entry(more, bg=BTN, fg=FG, insertbackground=FG, bd=6, relief="flat")
     entry.pack(padx=12, fill="x")
     entry.bind("<Return>", lambda e: (send(entry.get()), entry.delete(0, "end")))
 
     def toggle_mic():
-        mic_on.set(not mic_on.get())
-        update()
-        mic_button.config(text="Mute mic" if mic_on.get() else "Unmute mic")
+        settings["mic"] = not settings["mic"]
+        mic_button.config(text="Mute mic" if settings["mic"] else "Unmute mic")
 
     def toggle_more():
         if more.winfo_ismapped():
             more.pack_forget()
-            circle.pack_configure(pady=(16, 0))
-            root.geometry("400x640")
+            root.geometry("420x680")
         else:
             more.pack(side="bottom")
-            root.geometry("400x900")
+            root.geometry("420x880")
 
     def test_voice():
+        settings["reply"] = REPLY_CHOICES[settings["reply_name"]]
+        human_voice.blocked_until = 0
         lang = voice_lang() or "en"
         say("online", lang if lang in LANGS else "en")
 
-    mic_button = tk.Button(bottom, text="Mute mic", width=11, command=toggle_mic, **style)
-    for button in (mic_button,
-                   tk.Button(bottom, text="Type", width=11, command=toggle_more, **style),
-                   tk.Button(bottom, text="Settings", width=11, **style,
-                             command=lambda: settings_window.open_window(root, settings, test_voice))):
-        button.pack(side="left", padx=5, ipady=5)
+    def open_settings():
+        settings_window.open_window(root, settings, test_voice, lambda: mic_level)
 
-    for target in (worker, speaker, listen):
+    def install():
+        if not newest or newest <= version():
+            update_button.config(text="Checking")
+            threading.Thread(target=check_update, daemon=True).start()
+            return root.after(500, show_update, True)
+        try:
+            import update
+            update.update()
+        except Exception as e:
+            return messages.put(f"Update failed: {e}")
+        subprocess.Popen([sys.executable, os.path.join(HERE, "mysystem_app.py")])
+        root.destroy()
+
+    def show_update(asked=False):
+        if newest is None or (asked and update_button["text"] == "Checking" and newest is None):
+            return root.after(500, show_update, asked)
+        if newest > version():
+            update_button.config(text=f"Update to v{newest}", bg="#ffb14a", fg=BG)
+        else:
+            update_button.config(text="Check for updates", bg=BTN, fg=FG)
+            if asked:
+                messages.put("Could not check for updates." if newest < 0
+                             else f"You have the latest version ({version()}).")
+
+    mic_button = button(bottom, "Mute mic", toggle_mic)
+    update_button = button(bottom, "Check for updates", install)
+    for item in (mic_button, button(bottom, "Type", toggle_more),
+                 button(bottom, "Settings", open_settings), update_button):
+        item.pack(side="left", padx=3)
+    tk.Label(foot, text=f"v{version()}", bg=BG, fg=DIM,
+             font=("Segoe UI", 8)).pack(side="right")
+
+    for target in (worker, speaker, listen, understand, check_update):
         threading.Thread(target=target, daemon=True).start()
+    root.after(1500, show_update)
     say("online", "en")
     poll()
     animate()

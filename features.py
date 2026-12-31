@@ -2,7 +2,7 @@
 import os, random, subprocess, webbrowser
 from datetime import datetime
 
-import extras, launcher
+import assistant, extras, launcher
 
 def keys(*k):
     def action(lang):
@@ -83,4 +83,5 @@ FEATURES = {
  "cancel shutdown": ("cancel shutdown", "الغ الاطفاء", cmd("shutdown", "/a")),
 }
 FEATURES.update(extras.FEATURES)
+FEATURES.update(assistant.FEATURES)
 RISKY = ("start stream", "stop stream", "shutdown pc", "restart pc")

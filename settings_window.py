@@ -8,7 +8,15 @@ STT = {"en": "en-US", "ar": "ar-OM", "ja": "ja-JP", "sw": "sw-KE", "hi": "hi-IN"
        "ur": "ur-PK", "fr": "fr-FR", "es": "es-ES", "tr": "tr-TR", "ko": "ko-KR"}
 # name: (speech code, male voice, female voice)
 DIALECTS = {
- "ar": {"Omani": ("ar-OM", "ar-OM-AbdullahNeural", "ar-OM-AyshaNeural"),
+ "ar": {"Bahraini": ("ar-BH", "ar-BH-AliNeural", "ar-BH-LailaNeural"),
+        "Qatari": ("ar-QA", "ar-QA-MoazNeural", "ar-QA-AmalNeural"),
+        "Yemeni": ("ar-YE", "ar-YE-SalehNeural", "ar-YE-MaryamNeural"),
+        "Jordanian": ("ar-JO", "ar-JO-TaimNeural", "ar-JO-SanaNeural"),
+        "Lebanese": ("ar-LB", "ar-LB-RamiNeural", "ar-LB-LaylaNeural"),
+        "Algerian": ("ar-DZ", "ar-DZ-IsmaelNeural", "ar-DZ-AminaNeural"),
+        "Tunisian": ("ar-TN", "ar-TN-HediNeural", "ar-TN-ReemNeural"),
+        "Libyan": ("ar-LY", "ar-LY-OmarNeural", "ar-LY-ImanNeural"),
+        "Omani": ("ar-OM", "ar-OM-AbdullahNeural", "ar-OM-AyshaNeural"),
         "Saudi": ("ar-SA", "ar-SA-HamedNeural", "ar-SA-ZariyahNeural"),
         "Emirati": ("ar-AE", "ar-AE-HamdanNeural", "ar-AE-FatimaNeural"),
         "Kuwaiti": ("ar-KW", "ar-KW-FahedNeural", "ar-KW-NouraNeural"),
@@ -16,7 +24,7 @@ DIALECTS = {
         "Syrian": ("ar-SY", "ar-SY-LaithNeural", "ar-SY-AmanyNeural"),
         "Iraqi": ("ar-IQ", "ar-IQ-BasselNeural", "ar-IQ-RanaNeural"),
         "Moroccan": ("ar-MA", "ar-MA-JamalNeural", "ar-MA-MounaNeural")},
- "en": {"American": ("en-US", "en-US-GuyNeural", "en-US-JennyNeural"),
+ "en": {"American": ("en-US", "en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"),
         "British": ("en-GB", "en-GB-RyanNeural", "en-GB-SoniaNeural"),
         "Indian": ("en-IN", "en-IN-PrabhatNeural", "en-IN-NeerjaNeural")},
 }
@@ -24,7 +32,7 @@ SENSITIVITY = {"Auto": None, "High (quiet room)": 150, "Normal": 350,
                "Low (noisy, gaming)": 900}
 DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "sensitivity": "Auto", "listen": ["en", "ar"],
-            "dialect_ar": "Omani", "dialect_en": "American"}
+            "pause": 9, "human": True, "dialect_ar": "Omani", "dialect_en": "American"}
 
 def load():
     try:
@@ -88,11 +96,19 @@ def open_window(root, settings, preview):
         return s
 
     speed, pitch = scale("Speed", "speed"), scale("Pitch", "pitch")
+    wait = tk.Scale(win, label="Wait after I stop talking (tenths of a second)",
+                    from_=4, to=20, orient="horizontal")
+    wait.set(settings["pause"])
+    wait.pack(**pad)
+
+    human = tk.BooleanVar(value=settings["human"])
+    tk.Checkbutton(win, text="Human-like voice (Gemini, a bit slower)",
+                   variable=human).pack(**pad)
 
     def save(test=False):
         chosen = mic.get()
         settings.update(
-            voice=voice.get(), speed=speed.get(), pitch=pitch.get(),
+            voice=voice.get(), speed=speed.get(), pitch=pitch.get(), pause=wait.get(), human=human.get(),
             sensitivity=sens.get(),
             dialect_ar=dialect_ar.get(), dialect_en=dialect_en.get(),
             mic_index=None if chosen == "Default" else int(chosen.split(":")[0]),

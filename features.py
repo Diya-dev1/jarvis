@@ -2,6 +2,8 @@
 import os, random, subprocess, webbrowser
 from datetime import datetime
 
+import extras, launcher
+
 def keys(*k):
     def action(lang):
         import pyautogui
@@ -12,7 +14,7 @@ def start(target):
     return lambda lang: os.startfile(target)
 
 def web(url):
-    return lambda lang: webbrowser.open(url) and None
+    return lambda lang: launcher.browse(url)
 
 def cmd(*args):
     def action(lang):
@@ -80,4 +82,5 @@ FEATURES = {
  "restart pc": ("restart computer", "اعد تشغيل الكمبيوتر", cmd("shutdown", "/r", "/t", "60")),
  "cancel shutdown": ("cancel shutdown", "الغ الاطفاء", cmd("shutdown", "/a")),
 }
+FEATURES.update(extras.FEATURES)
 RISKY = ("start stream", "stop stream", "shutdown pc", "restart pc")

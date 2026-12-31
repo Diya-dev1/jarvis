@@ -1,5 +1,7 @@
 """AI brain for MySystem. The API key lives outside the project folder."""
-import base64, difflib, glob, json, os, subprocess, urllib.error, urllib.request, webbrowser
+import base64, difflib, json, os, subprocess, urllib.error, urllib.request
+
+import launcher
 
 KEY_FILE = os.path.join(os.path.expanduser("~"), "mysystem_key.txt")
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
@@ -14,11 +16,16 @@ The user speaks Arabic (often Gulf dialect), English, Japanese or Swahili.
 Correct likely speech mistakes. Refuse anything illegal or haram in Islam.
 Background chatter not meant for you: empty reply and no actions.
 Return only JSON: {"heard": str, "lang": "en"|"ar"|"ja"|"sw",
-"reply": what you say out loud, "actions": [{"type": str, "value": str}]}
+"reply": what you say out loud, "actions": [{"type": str, "value": str, "source": str}]}
 Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
 timer (minutes), note (text).
-Add actions only when the user asks for them."""
+Add actions only when the user asks for them.
+Do exactly what was asked, nothing more. source is only for what the user named:
+steam or epic for a game, chrome, edge or firefox for a link; otherwise "".
+The app asks the user itself when there are several ways, so never guess one.
+Wait-words like um or يعني are not part of the request.
+The reply is read aloud: plain sentences, no emojis, lists or symbols."""
 
 def has_key():
     return os.path.exists(KEY_FILE)
@@ -75,19 +82,6 @@ def best(name, choices):
     found = difflib.get_close_matches(name, list(choices), 1, 0.75)
     return found[0] if found else None
 
-def open_app(name):
-    apps = {}
-    for root in (os.environ.get("APPDATA", ""), os.environ.get("PROGRAMDATA", "")):
-        pattern = os.path.join(root, r"Microsoft\Windows\Start Menu\Programs\**\*.lnk")
-        for path in glob.glob(pattern, recursive=True):
-            title = os.path.splitext(os.path.basename(path))[0]
-            if "uninstall" not in title.lower():
-                apps[clean(title)] = path
-    match = best(name, apps)
-    if not match:
-        raise ValueError(f"app not found: {name}")
-    os.startfile(apps[match])
-
 PROTECTED = {"explorer", "python", "pythonw", "py", "pyw", "svchost", "csrss",
              "winlogon", "wininit", "services", "lsass", "dwm", "system"}
 FORCE = {"discord", "steam", "rocketleague", "chrome", "msedge", "firefox", "spotify"}
@@ -112,7 +106,7 @@ def close_app(name):
     if subprocess.run(args, capture_output=True).returncode:
         raise ValueError(f"could not close {name}")
 
-def open_url(url):
+def open_url(url, source=None):
     if not url.startswith("https://"):
         raise ValueError("only https addresses are allowed")
-    webbrowser.open(url)
+    launcher.browse(url, source)

@@ -30,16 +30,23 @@ def same(name, sha):
     except OSError:
         return False
 
-def changed_files():
+class Refreshing(Exception):
+    pass
+
+def changed_files(version_file):
     """Uses files.txt (sha1 and name per line) to fetch only what changed."""
     files = {}
-    for line in get(RAW + "files.txt").decode("utf-8-sig").splitlines():
+    lines = get(RAW + "files.txt").decode("utf-8-sig").splitlines()
+    listed = dict(line.split(" ", 1)[::-1] for line in lines)
+    if listed.get("version.txt") != hashlib.sha1(version_file).hexdigest():
+        raise Refreshing("GitHub is still refreshing; try again in a few minutes")
+    for line in lines:
         sha, name = line.split(" ", 1)
-        if same(name, sha):
+        if name == "version.txt" or same(name, sha):
             continue
         data = get(RAW + name)
         if hashlib.sha1(data).hexdigest() != sha:
-            raise ValueError("GitHub is still refreshing; try again in a few minutes")
+            raise Refreshing("GitHub is still refreshing; try again in a few minutes")
         files[name] = data
     return files
 
@@ -53,11 +60,14 @@ def zip_files():
     return files
 
 def update():
-    newest = number(get(RAW + "version.txt").decode("utf-8-sig"))
+    version_file = get(RAW + "version.txt")
+    newest = number(version_file.decode("utf-8-sig"))
     if newest <= current():
         return
     try:
-        files = changed_files()
+        files = changed_files(version_file)
+    except Refreshing:
+        raise
     except Exception:
         files = zip_files()
     for name, data in files.items():

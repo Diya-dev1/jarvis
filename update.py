@@ -1,33 +1,73 @@
-"""Gets a newer version from GitHub before MySystem starts."""
-import io, os, urllib.request, zipfile
+"""Gets a newer version from GitHub before MySystem starts.
 
-URL = "https://github.com/Diya-dev1/jarvis/archive/refs/heads/main.zip"
+Downloads only the files that changed, from raw.githubusercontent.com
+(the same address the version check uses), and checks each one."""
+import hashlib, io, os, urllib.request, zipfile
+
+RAW = "https://raw.githubusercontent.com/Diya-dev1/jarvis/main/"
+ZIP = "https://github.com/Diya-dev1/jarvis/archive/refs/heads/main.zip"
 HERE = os.path.dirname(os.path.abspath(__file__))
+KINDS = (".py", ".png", ".ico", ".txt")
 
 def number(text):
     return int(text.strip() or 0)
 
-def update():
-    with urllib.request.urlopen(URL, timeout=8) as r:
-        archive = zipfile.ZipFile(io.BytesIO(r.read()))
+def get(url):
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return r.read()
+
+def current():
+    try:
+        with open(os.path.join(HERE, "version.txt")) as f:
+            return number(f.read())
+    except (OSError, ValueError):
+        return 0
+
+def same(name, sha):
+    try:
+        with open(os.path.join(HERE, name), "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest() == sha
+    except OSError:
+        return False
+
+def changed_files():
+    """Uses files.txt (sha1 and name per line) to fetch only what changed."""
+    files = {}
+    for line in get(RAW + "files.txt").decode("utf-8-sig").splitlines():
+        sha, name = line.split(" ", 1)
+        if same(name, sha):
+            continue
+        data = get(RAW + name)
+        if hashlib.sha1(data).hexdigest() != sha:
+            raise ValueError("GitHub is still refreshing; try again in a few minutes")
+        files[name] = data
+    return files
+
+def zip_files():
+    archive = zipfile.ZipFile(io.BytesIO(get(ZIP)))
     files = {}
     for item in archive.namelist():
         parts = item.split("/")
-        if len(parts) == 2 and parts[1].endswith((".py", ".png", ".ico", ".txt")):
+        if len(parts) == 2 and parts[1].endswith(KINDS) and parts[1] != "version.txt":
             files[parts[1]] = archive.read(item)
-    try:
-        with open(os.path.join(HERE, "version.txt")) as f:
-            current = number(f.read())
-    except OSError:
-        current = 0
-    if number(files.get("version.txt", b"0").decode("utf-8-sig")) <= current:
+    return files
+
+def update():
+    newest = number(get(RAW + "version.txt").decode("utf-8-sig"))
+    if newest <= current():
         return
+    try:
+        files = changed_files()
+    except Exception:
+        files = zip_files()
     for name, data in files.items():
         if name.endswith(".py"):
             compile(data, name, "exec")  # never install broken code
-    for name in sorted(files, key=lambda n: n == "version.txt"):
+    for name, data in files.items():
         with open(os.path.join(HERE, name), "wb") as f:
-            f.write(files[name])
+            f.write(data)
+    with open(os.path.join(HERE, "version.txt"), "w") as f:
+        f.write(str(newest))  # written last, so a half update is tried again
 
 if __name__ == "__main__":
     try:

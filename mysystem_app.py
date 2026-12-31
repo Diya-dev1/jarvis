@@ -1,4 +1,4 @@
-"""MySystem v34. Keep ui.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v35. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 
 import assistant
 import brain
+import offline_voice
 import wakeword
 import hearing
 import files
@@ -285,6 +286,12 @@ def microsoft_voice(edge_tts, text, voice, lang, rate, pitch):
             return path
         except Exception as e:
             problem = str(e)
+    if offline_voice.ready() and offline_voice.has(lang):
+        try:
+            messages.put("Voice: offline Piper voice (online voice failed)")
+            return offline_voice.speak(text, lang)
+        except Exception:
+            pass
     messages.put("Voice: Windows voice (online voice failed: " + problem[:80] +
                  "). Fix: open cmd and run  py -3.13 -m pip install -U edge-tts")
     import pyttsx3
@@ -310,7 +317,14 @@ def speaker():
                 voice = settings["voice"]
             rate, pitch = f'{settings["speed"]:+d}%', f'{settings["pitch"]:+d}Hz'
             path, levels = None, None
-            if settings["human"] and not settings["voice"]:
+            if settings.get("voice_engine") == "Offline" and offline_voice.has(lang) \
+                    and offline_voice.ready():
+                try:
+                    path = offline_voice.speak(speakable(text), lang)
+                except Exception as e:
+                    messages.put(f"Offline voice problem: {e}")
+            if not path and settings["human"] and not settings["voice"] \
+                    and settings.get("voice_engine") != "Offline":
                 path, levels = natural(text, lang)
                 if not path:
                     messages.put("Voice: Microsoft (" + human_voice.problem + ")")

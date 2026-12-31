@@ -20,7 +20,9 @@ def load(name="small"):
     with lock:
         if model is None or model_name != name:
             from faster_whisper import WhisperModel
-            model = WhisperModel(name, device="cpu", compute_type="int8")
+            # large-v3-turbo: the fast top Whisper, MIT licence, from Hugging Face
+            source = {"large-v3-turbo": "deepdml/faster-whisper-large-v3-turbo-ct2"}.get(name, name)
+            model = WhisperModel(source, device="cpu", compute_type="int8")
             model_name = name
     return model
 

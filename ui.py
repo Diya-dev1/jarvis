@@ -723,6 +723,26 @@ class Window(QMainWindow):
             self.app.messages.put("Live 3D model ready.")
             self.rebuild = True
 
+    def offer_piper(self):
+        import offline_voice
+        if self.settings.get("voice_engine") != "Offline" or offline_voice.ready():
+            return
+        from PySide6.QtWidgets import QMessageBox
+        yes = QMessageBox.question(
+            self, "MySystem", "The offline voice needs Piper, a free open-source voice library "
+            "(about 30 MB now; each voice downloads once from Hugging Face the first time it "
+            "speaks, about 60-120 MB). Install it now?\n\nالصوت بدون نت يحتاج تنزيل Piper. أنزله الحين؟")
+        if yes != QMessageBox.Yes:
+            self.settings["voice_engine"] = "Online"
+            self.f_engine.setCurrentText("Online")
+            prefs.write(self.settings)
+            return
+        python = sys.executable.replace("pythonw", "python")
+        subprocess.Popen([python, "-m", "pip", "install", "piper-tts"],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        self.app.messages.put("Installing the offline voice. When the black window closes, close "
+                              "MySystem and open it again.")
+
     def offer_wakeword(self):
         import wakeword
         if not self.settings.get("wakeword") or wakeword.ready():
@@ -898,6 +918,10 @@ class Window(QMainWindow):
                                     "open source; faster and works in noisy games)",
                            s.get("wakeword", False))
         self.f_startup = check(general, "Open when Windows starts", os.path.exists(prefs.STARTUP))
+        self.f_engine = combo(voice, "Voice engine", ["Online", "Offline"], s.get("voice_engine", "Online"))
+        voice.addRow("", label("Offline uses Piper on your PC, no internet: a Gulf (Emirati) Arabic "
+                               "voice and a natural English voice, from Hugging Face (about 100 MB "
+                               "each, downloaded once). Other languages stay online.", "small", wrap=True))
         self.f_human = check(voice, "Human-like voice (Gemini, a bit slower)", s["human"])
         self.f_gender = combo(voice, "Voice type", ["Male", "Female"],
                               "Female" if s["female"] else "Male")
@@ -995,6 +1019,7 @@ class Window(QMainWindow):
             brain=self.f_brain.currentText(), local_model=self.f_model.text().strip() or "qwen3.5:9b",
             personality=self.f_persona.currentText(),
             hearing=self.f_hearing.currentText(), whisper_model=self.f_whisper.currentText(),
+            voice_engine=self.f_engine.currentText(),
             name=self.f_name.text().strip() or "Jarvis", user=self.f_user.text().strip(),
             wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
@@ -1020,6 +1045,7 @@ class Window(QMainWindow):
         QTimer.singleShot(300, self.offer_live3d)
         QTimer.singleShot(400, self.offer_whisper)
         QTimer.singleShot(500, self.offer_wakeword)
+        QTimer.singleShot(600, self.offer_piper)
 
     def forget_all(self):
         from PySide6.QtWidgets import QMessageBox

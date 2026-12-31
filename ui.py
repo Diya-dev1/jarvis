@@ -702,6 +702,26 @@ class Window(QMainWindow):
             self.app.messages.put("Live 3D model ready.")
             self.rebuild = True
 
+    def offer_wakeword(self):
+        import wakeword
+        if not self.settings.get("wakeword") or wakeword.ready():
+            return
+        from PySide6.QtWidgets import QMessageBox
+        yes = QMessageBox.question(
+            self, "MySystem", "The \"Hey Jarvis\" detector needs openWakeWord, a free open-source "
+            "library from GitHub (about 100 MB with its parts). It runs only on your PC. "
+            "Install it now?\n\nكاشف \"هاي جارفيس\" يحتاج تنزيل مكتبة مجانية. أنزلها الحين؟")
+        if yes != QMessageBox.Yes:
+            self.settings["wakeword"] = False
+            self.f_hey.setChecked(False)
+            prefs.write(self.settings)
+            return
+        python = sys.executable.replace("pythonw", "python")
+        subprocess.Popen([python, "-m", "pip", "install", "openwakeword", "onnxruntime"],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        self.app.messages.put("Installing the Hey Jarvis detector. When the black window closes, "
+                              "close MySystem and open it again.")
+
     def offer_whisper(self):
         """Whisper needs the faster-whisper library: ask before downloading it."""
         import hearing
@@ -853,6 +873,9 @@ class Window(QMainWindow):
         self.f_user = QLineEdit(s.get("user", ""))
         general.addRow("Your name", self.f_user)
         self.f_wake = check(general, "Only answer after I hear my name", s["wake"])
+        self.f_hey = check(general, "Offline \"Hey Jarvis\" detector (openWakeWord, free and "
+                                    "open source; faster and works in noisy games)",
+                           s.get("wakeword", False))
         self.f_startup = check(general, "Open when Windows starts", os.path.exists(prefs.STARTUP))
         self.f_human = check(voice, "Human-like voice (Gemini, a bit slower)", s["human"])
         self.f_gender = combo(voice, "Voice type", ["Male", "Female"],
@@ -877,8 +900,11 @@ class Window(QMainWindow):
         self.f_pause = slider(mic, "Wait after I stop (tenths of a second)", 4, 20, s["pause"])
 
         self.f_reply = combo(lang, "Answer me in", prefs.REPLIES, s["reply_name"])
-        self.f_ar = combo(lang, "Arabic dialect", list(prefs.DIALECTS["ar"]), s["dialect_ar"])
-        self.f_en = combo(lang, "English accent", list(prefs.DIALECTS["en"]), s["dialect_en"])
+        titles = {"ar": "Arabic dialect", "en": "English accent", "fr": "French accent",
+                  "es": "Spanish accent", "ur": "Urdu accent", "sw": "Swahili accent"}
+        self.f_dialect = {code: combo(lang, titles.get(code, code), list(options),
+                                      s.get("dialect_" + code, next(iter(options))))
+                          for code, options in prefs.DIALECTS.items()}
         grid = QGridLayout()
         self.f_listen = {}
         for i, code in enumerate(prefs.STT):
@@ -955,7 +981,8 @@ class Window(QMainWindow):
             pitch=self.f_pitch.value(), sensitivity=self.f_sens.currentText(),
             mic_index=None if chosen == "Default" else int(chosen.split(":")[0]),
             pause=self.f_pause.value(), reply_name=self.f_reply.currentText(),
-            dialect_ar=self.f_ar.currentText(), dialect_en=self.f_en.currentText(),
+            **{"dialect_" + code: box.currentText() for code, box in self.f_dialect.items()},
+            wakeword=self.f_hey.isChecked(),
             listen=[c for c, box in self.f_listen.items() if box.isChecked()] or ["en"])
         self.settings["reply"] = self.app.REPLY_CHOICES[self.settings["reply_name"]]
         prefs.write(self.settings)
@@ -971,6 +998,7 @@ class Window(QMainWindow):
         self.go(0)
         QTimer.singleShot(300, self.offer_live3d)
         QTimer.singleShot(400, self.offer_whisper)
+        QTimer.singleShot(500, self.offer_wakeword)
 
     def forget_all(self):
         from PySide6.QtWidgets import QMessageBox

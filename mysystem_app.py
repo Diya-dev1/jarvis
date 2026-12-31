@@ -1,4 +1,4 @@
-"""MySystem v30. Keep ui.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v31. Keep ui.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 
 import assistant
 import brain
+import wakeword
 import hearing
 import files
 import memory
@@ -228,6 +229,10 @@ action = ("", 0.0)  # current character movement
 def voice_lang():
     return settings["voice"].split("-")[0] or None
 
+LANGUAGE_NAMES = {"ar": "Arabic", "en": "English", "fr": "French", "es": "Spanish",
+                  "ur": "Urdu", "sw": "Swahili", "ja": "Japanese", "hi": "Hindi",
+                  "tr": "Turkish", "ko": "Korean"}
+
 def dialect(lang):
     return settings_window.DIALECTS[lang][settings["dialect_" + lang]]
 
@@ -242,7 +247,7 @@ def natural(text, lang):
     if lang == "ar":
         style += ", pronounce every Arabic word clearly and do not rush"
     if lang in settings_window.DIALECTS:
-        style += f', {settings["dialect_" + lang]} {"Arabic" if lang == "ar" else "English"} accent'
+        style += f', {settings["dialect_" + lang]} {LANGUAGE_NAMES.get(lang, lang)} accent'
     female = settings["female"]
     name = hashlib.md5(f"{female}{style}{text}".encode()).hexdigest()
     path = os.path.join(tempfile.gettempdir(), f"mysystem_{name}.wav")
@@ -471,8 +476,9 @@ def ai_ready():
 def think(data, image=None):
     style = (f'Your name is {", ".join(names())}. '
              f'The user speaks these languages: {", ".join(settings["listen"])}. '
-             f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
-             f'When you speak English use {settings["dialect_en"]} phrasing. '
+             + " ".join(f'When you speak {LANGUAGE_NAMES[code]} use the '
+                        f'{settings["dialect_" + code]} dialect and expressions.'
+                        for code in settings_window.DIALECTS) + " "
              + brain.PERSONALITIES.get(settings.get("personality"), ""))
     if settings.get("user"):
         style += f' The user\'s name is {settings["user"]}.'
@@ -604,13 +610,14 @@ def mic_watchdog():
 
 class Tap:
     """Passes mic audio through and remembers how loud it is."""
-    def __init__(self, stream):
-        self.stream = stream
+    def __init__(self, stream, rate=16000):
+        self.stream, self.rate = stream, rate
 
     def read(self, size):
         global mic_level, mic_peak, mic_reads
         data = self.stream.read(size)
         mic_reads += 1
+        wakeword.feed(data, self.rate)
         samples = array("h", data)
         rms = (sum(x * x for x in samples) / max(len(samples), 1)) ** 0.5
         mic_level = min(1.0, rms / 1500)
@@ -712,6 +719,10 @@ def understand():
             messages.put("I didn't catch that.")
         thinking.clear()
 
+def heard_hey_jarvis():
+    messages.put("Heard: Hey Jarvis")
+    wake_up()
+
 def listen():
     global mic_peak
     try:
@@ -721,7 +732,9 @@ def listen():
         r.dynamic_energy_ratio = 1.3
 
         with sr.Microphone(device_index=settings["mic_index"]) as mic:
-            mic.stream = Tap(mic.stream)
+            mic.stream = Tap(mic.stream, mic.SAMPLE_RATE)
+            if settings.get("wakeword") and wakeword.ready():
+                wakeword.start(heard_hey_jarvis)
             threading.Thread(target=mic_watchdog, daemon=True).start()
             r.adjust_for_ambient_noise(mic, duration=1)
             messages.put("Mic on.")

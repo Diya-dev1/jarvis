@@ -1,4 +1,4 @@
-"""MySystem v28. Keep ui.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v29. Keep ui.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 
 import assistant
 import brain
+import hearing
 import files
 import memory
 import human_voice
@@ -221,6 +222,7 @@ preparing = threading.Event()
 voice_wave = None  # (start time, loudness list) while a natural voice plays
 pending = None  # (command, deadline)
 called_at = awake_until = 0.0
+emotion = ("neutral", 0.0)  # how the character feels about the last reply
 action = ("", 0.0)  # current character movement
 
 def voice_lang():
@@ -253,6 +255,37 @@ def natural(text, lang):
     with open(path, "rb") as f:
         return path, human_voice.loudness(f.read())
 
+def speakable(text):
+    """Only letters, numbers and punctuation: emojis and symbols make the online voice fail."""
+    text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF*_#`~<>|\[\]{}]", " ", text)
+    return re.sub(r"\s+", " ", text).strip() or "..."
+
+def microsoft_voice(edge_tts, text, voice, lang, rate, pitch):
+    """Online Microsoft voice; if the service refuses, the plain voice; then the
+    voice built into Windows, which needs no internet."""
+    text = speakable(text)
+    default = VOICES.get(lang, VOICES["en"])[settings["female"]]
+    for name, r, p in ((voice, rate, pitch), (default, "+0%", "+0Hz")):
+        key = hashlib.md5((name + r + p + text).encode()).hexdigest()
+        path = os.path.join(tempfile.gettempdir(), f"mysystem_{key}.mp3")
+        if os.path.exists(path):
+            return path
+        try:
+            asyncio.run(edge_tts.Communicate(text, name, rate=r, pitch=p).save(path + ".part"))
+            os.replace(path + ".part", path)
+            return path
+        except Exception as e:
+            problem = str(e)
+    messages.put("Voice: Windows voice (online voice failed: " + problem[:80] +
+                 "). Fix: open cmd and run  py -3.13 -m pip install -U edge-tts")
+    import pyttsx3
+    path = os.path.join(tempfile.gettempdir(), "mysystem_windows_voice.wav")
+    engine = pyttsx3.init()
+    engine.setProperty("rate", 175 + settings["speed"])
+    engine.save_to_file(text, path)
+    engine.runAndWait()
+    return path
+
 def speaker():
     global spoken, voice_wave
     import edge_tts
@@ -273,18 +306,15 @@ def speaker():
                 if not path:
                     messages.put("Voice: Microsoft (" + human_voice.problem + ")")
             if not path:
-                name = hashlib.md5((voice + rate + pitch + text).encode()).hexdigest()
-                path = os.path.join(tempfile.gettempdir(), f"mysystem_{name}.mp3")
-                if not os.path.exists(path):
-                    asyncio.run(edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(path + ".part"))
-                    os.replace(path + ".part", path)
+                path = microsoft_voice(edge_tts, text, voice, lang, rate, pitch)
             messages.put("MySystem: " + text)
             preparing.clear()
             speaking.set()
             spoken += 1
             voice_wave = (time.time(), levels)
             interrupt.clear()
-            mci(f'open "{path}" type mpegvideo alias v', None, 0, 0)
+            kind = "waveaudio" if path.endswith(".wav") else "mpegvideo"
+            mci(f'open "{path}" type {kind} alias v', None, 0, 0)
             mci("play v", None, 0, 0)
             state = ctypes.create_unicode_buffer(32)
             while not interrupt.is_set():
@@ -464,8 +494,10 @@ def think(data, image=None):
         memory.save()
     except OSError:
         pass
+    global emotion
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
+    emotion = (str(result.get("emotion") or "neutral"), time.time())
     lang = str(result.get("lang") or "en")[:2]
     if not reply and not actions:
         return
@@ -621,9 +653,23 @@ def understand():
                     break
             continue
         thinking.set()
+        if settings.get("hearing") == "Whisper" and hearing.ready():
+            try:
+                text, _ = hearing.transcribe(audio, settings["listen"],
+                                             settings.get("whisper_model") or "small")
+                heard = [text]
+            except Exception as e:
+                messages.put(f"Whisper problem: {e}. Using Google.")
+                settings["hearing"] = "Google"
+                heard = None
+        else:
+            heard = None
         try:
-            heard = []
-            jobs = [pool.submit(recognize, audio, l) for l in settings["listen"]]
+            if heard is None:
+                heard = []
+                jobs = [pool.submit(recognize, audio, l) for l in settings["listen"]]
+            else:
+                jobs = []
             for job in as_completed(jobs):
                 heard.append(job.result())
                 if parse(heard[-1]) and (not settings["wake"] or

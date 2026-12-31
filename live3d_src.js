@@ -39,7 +39,8 @@ scene.add(glow);
 let vrm = null, sign = 1, rest = {}, hipsRest = null, frame = { low: 0.75, high: 1.7 };
 const look = new THREE.Object3D();
 scene.add(look);
-const input = { state: "idle", level: 0, move: "", since: 99, called: 99, colour: "#29d3ff", full: false };
+const input = { state: "idle", level: 0, move: "", since: 99, called: 99, colour: "#29d3ff",
+                full: false, emotion: "neutral", felt: 99 };
 window.feed = (data) => {
   const full = input.full;
   Object.assign(input, data);
@@ -219,6 +220,51 @@ function animate(dt) {
     add("head", -0.1, 0, 0);
   }
 
+  // feelings: the face and body show how it feels about what it is saying
+  const feel = input.emotion, hold = st === "speaking" ? 1 : Math.max(0, 1 - Math.max(0, input.felt - 6) / 1.5);
+  const e = input.felt < 0.4 ? input.felt / 0.4 * hold : hold;
+  if (e > 0.01 && feel && feel !== "neutral") {
+    if (feel === "happy" || feel === "excited") {
+      face.happy = Math.max(face.happy || 0, (feel === "excited" ? 0.95 : 0.7) * e);
+      add("head", 0.03 * e, 0, Math.sin(t * 2.2) * 0.06 * e);
+      lift += Math.abs(Math.sin(t * (feel === "excited" ? 6 : 3))) * (feel === "excited" ? 0.025 : 0.008) * e;
+      if (feel === "excited") { add("leftUpperArm", 0, 0, -0.25 * e); add("rightUpperArm", 0, 0, 0.25 * e); }
+    } else if (feel === "sad") {
+      face.sad = 0.75 * e;
+      add("head", -0.2 * e, 0, 0.06 * e);
+      add("spine", -0.07 * e, 0, 0);
+      add("chest", -0.05 * e, 0, 0);
+    } else if (feel === "angry") {
+      face.angry = 0.65 * e;
+      add("head", -0.07 * e, Math.sin(t * 9) * 0.03 * e, 0);
+      add("spine", -0.05 * e, 0, 0);
+      add("rightUpperArm", -0.35 * sign * e, 0.45 * e, 0.55 * e);  // hands on hips
+      add("rightLowerArm", 0, 1.9 * e, -1.35 * e);
+      add("leftUpperArm", -0.35 * sign * e, -0.45 * e, -0.55 * e);
+      add("leftLowerArm", 0, -1.9 * e, 1.35 * e);
+    } else if (feel === "surprised") {
+      face.surprised = 0.9 * e;
+      add("spine", 0.08 * e, 0, 0);
+      add("head", 0.06 * e, 0, 0);
+      add("leftLowerArm", 0, -0.5 * e, 0.6 * e);
+      add("rightLowerArm", 0, 0.5 * e, -0.6 * e);
+    } else if (feel === "thinking") {
+      face.relaxed = Math.max(face.relaxed || 0, 0.3 * e);
+      add("head", 0.08 * e, 0.12 * e, -0.14 * e);
+      gazeGoal.set(0.4, 0.3);
+    } else if (feel === "playful") {
+      face.happy = Math.max(face.happy || 0, 0.55 * e);
+      if (input.felt < 0.6) face.blinkLeft = 1;  // a wink
+      add("head", 0, 0.08 * e, 0.16 * e);
+      add("hips", 0, 0, Math.sin(t * 3) * 0.04 * e);
+    } else if (feel === "shy") {
+      face.happy = Math.max(face.happy || 0, 0.35 * e);
+      face.relaxed = Math.max(face.relaxed || 0, 0.35 * e);
+      add("head", -0.12 * e, -0.2 * e, 0.12 * e);
+      gazeGoal.set(-0.4, -0.2);
+    }
+  }
+
   // little moves of its own when nothing is happening
   if (st === "idle" && t > fidgetAt) {
     fidget = ["stretch", "tilt", "sway", "look", "hair"][Math.floor(Math.random() * 5)];
@@ -301,9 +347,10 @@ function animate(dt) {
   hop += (lift - hop) * Math.min(1, dt * 14);
   rest.hips.node.position.set(hipsRest.x + Math.sin(t * 0.5) * 0.012, hipsRest.y + hop - breath * 0.003, hipsRest.z);
   const em = vrm.expressionManager;
-  for (const name of ["aa", "ih", "ou", "ee", "oh", "blink", "happy", "relaxed", "surprised"]) {
+  for (const name of ["aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "happy", "relaxed",
+                      "surprised", "sad", "angry"]) {
     const now = em.getValue(name) || 0, want = face[name] || 0;
-    em.setValue(name, name === "blink" ? want : now + (want - now) * Math.min(1, dt * 14));
+    em.setValue(name, name.startsWith("blink") ? want : now + (want - now) * Math.min(1, dt * 10));
   }
   vrm.update(dt);
 }
@@ -314,6 +361,7 @@ function loop(now) {
   last = now;
   input.since += dt;
   input.called += dt;
+  input.felt += dt;
   if (vrm) animate(dt);
   renderer.render(scene, camera);
   if (!window.manual) requestAnimationFrame(loop);
@@ -324,7 +372,7 @@ requestAnimationFrame(loop);
 window.step = (seconds) => {
   window.manual = true;
   for (let i = 0; i < Math.round(seconds * 60); i++) {
-    input.since += 1 / 60; input.called += 1 / 60;
+    input.since += 1 / 60; input.called += 1 / 60; input.felt += 1 / 60;
     if (vrm) animate(1 / 60);
   }
   renderer.render(scene, camera);

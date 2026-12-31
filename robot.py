@@ -28,6 +28,7 @@ class Robot(QWidget):
         super().__init__()
         self.look, self.called_at = look, called_at
         self.action = lambda: ("", 0.0)  # (movement, when it started)
+        self.feeling = lambda: ("neutral", 0.0)  # (emotion, when it was felt)
         self.energy, self.turn = 0.0, 0.0
         self.eye_x, self.eye_goal = 0.0, 0.0
         self.blink_at, self.glance_at = time.time() + 2, time.time() + 3

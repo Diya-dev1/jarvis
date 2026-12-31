@@ -50,7 +50,8 @@ DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "character": "Hologram", "design": "Globe",
             "ring": "Cyan", "lively": True, "user": "", "hud": 0,
             "live3d": True, "full": False, "brain": "Gemini",
-            "local_model": "qwen3.5:9b", "personality": "Jarvis (witty)"}
+            "local_model": "qwen3.5:9b", "personality": "Jarvis (witty)",
+            "hearing": "Google", "whisper_model": "small"}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}

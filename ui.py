@@ -669,6 +669,8 @@ class Window(QMainWindow):
         else:
             widget = kind(*args)
         widget.action = lambda: self.app.action
+        if hasattr(widget, "feeling"):
+            widget.feeling = lambda: getattr(self.app, "emotion", ("neutral", 0.0))
         widget.clicked.connect(self.app.wake_up)
         robot.ring_colour(self.settings["ring"])
         if self.robot:
@@ -689,6 +691,28 @@ class Window(QMainWindow):
         else:
             self.app.messages.put("Live 3D model ready.")
             self.rebuild = True
+
+    def offer_whisper(self):
+        """Whisper needs the faster-whisper library: ask before downloading it."""
+        import hearing
+        if self.settings.get("hearing") != "Whisper" or hearing.ready():
+            return
+        from PySide6.QtWidgets import QMessageBox
+        yes = QMessageBox.question(
+            self, "MySystem", "Whisper understands your voice much better, even offline. "
+            "It needs the free faster-whisper library (about 100 MB now, and its speech model "
+            "downloads once the first time you talk, about 500 MB for small). Install it now?"
+            "\n\nWhisper يفهم صوتك أحسن بكثير وبدون نت. أنزله الحين؟")
+        if yes != QMessageBox.Yes:
+            self.settings["hearing"] = "Google"
+            self.f_hearing.setCurrentText("Google")
+            prefs.write(self.settings)
+            return
+        python = sys.executable.replace("pythonw", "python")
+        subprocess.Popen([python, "-m", "pip", "install", "faster-whisper"],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        self.app.messages.put("Installing Whisper. When the black window closes, close MySystem "
+                              "and open it again.")
 
     def offer_live3d(self):
         """Live 3D needs Qt WebEngine: ask once before downloading it."""
@@ -868,6 +892,13 @@ class Window(QMainWindow):
         row.addWidget(button("Check again", self.check_ollama))
         row.addStretch()
         mind.addRow("", row)
+        self.f_hearing = combo(mind, "Hearing", ["Google", "Whisper"], s.get("hearing", "Google"))
+        self.f_whisper = combo(mind, "Whisper size", ["base", "small", "medium", "large-v3-turbo"],
+                               s.get("whisper_model", "small"))
+        mind.addRow("", label("Whisper is OpenAI's free open-source speech model. It understands "
+                              "accents and Gulf Arabic much better and works offline. small is fast; "
+                              "medium or large-v3-turbo understand more but take longer.",
+                              "small", wrap=True))
         self.f_persona = combo(mind, "Personality", list(__import__("brain").PERSONALITIES),
                                s.get("personality", "Jarvis (witty)"))
         mind.addRow("", label("Find files by voice: \"find file database project\" or "
@@ -906,6 +937,7 @@ class Window(QMainWindow):
             live3d=self.f_live.isChecked(), full=self.f_full.isChecked(),
             brain=self.f_brain.currentText(), local_model=self.f_model.text().strip() or "qwen3.5:9b",
             personality=self.f_persona.currentText(),
+            hearing=self.f_hearing.currentText(), whisper_model=self.f_whisper.currentText(),
             name=self.f_name.text().strip() or "Jarvis", user=self.f_user.text().strip(),
             wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
@@ -928,6 +960,7 @@ class Window(QMainWindow):
         self.make_character()
         self.go(0)
         QTimer.singleShot(300, self.offer_live3d)
+        QTimer.singleShot(400, self.offer_whisper)
 
     def forget_all(self):
         from PySide6.QtWidgets import QMessageBox

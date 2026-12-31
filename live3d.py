@@ -85,6 +85,7 @@ class Live3D(QWidget):
         super().__init__()
         self.look, self.called_at, self.key, self.full = look, called_at, key, full
         self.action = lambda: ("", 0.0)
+        self.feeling = lambda: ("neutral", 0.0)
         self.loaded = False
         self.setMinimumSize(360, 360)
         self.setCursor(Qt.PointingHandCursor)
@@ -124,4 +125,6 @@ class Live3D(QWidget):
         data = {"state": state, "level": round(level, 3), "move": move or "",
                 "since": now - started if move else 99, "called": now - self.called_at(),
                 "colour": robot.COLOURS["idle"], "full": self.full}
+        feeling, felt = self.feeling()
+        data.update(emotion=feeling, felt=now - felt)
         self.view.page().runJavaScript(f"window.feed && feed({json.dumps(data)})")

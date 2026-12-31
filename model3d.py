@@ -51,6 +51,14 @@ class Model3D(Robot):
             return ("cheer", "wave1", "happy", "wave2")[int(since_move * 3) % 4]
         if move == "nod":
             return "happy"
+        feeling, felt = self.feeling()
+        if now - felt < 7:
+            if feeling in ("happy", "excited", "playful", "shy"):
+                return "happy"
+            if feeling == "thinking":
+                return "think"
+            if feeling == "surprised":
+                return "open"
         if state == "muted" or now > self.blink_at:
             return "blink"
         return {"listening": "open", "thinking": "think"}.get(state, "calm")
@@ -92,6 +100,18 @@ class Model3D(Robot):
             else:
                 goal["grow"] += k * .04
                 goal["y"] -= k * 8
+        feeling, felt = self.feeling()
+        k = max(0.0, min(1.0, (7.5 - (now - felt)) / 1.5)) if state != "speaking" else 1.0
+        if k > 0 and feeling == "sad":
+            goal["y"] += 10 * k
+            goal["rot"] -= 3 * k
+        elif k > 0 and feeling == "angry":
+            goal["x"] += math.sin(now * 18) * 2.5 * k
+            goal["grow"] += 0.02 * k
+        elif k > 0 and feeling == "excited":
+            goal["y"] -= abs(math.sin(now * 6)) * 10 * k
+        elif k > 0 and feeling == "surprised" and now - felt < 0.8:
+            goal["y"] -= math.sin((now - felt) / 0.8 * math.pi) * 14
         since_call = now - self.called_at()
         if since_call < .6:  # happy hop when you say its name
             goal["y"] -= math.sin(since_call / .6 * math.pi) * 20

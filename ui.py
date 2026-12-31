@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
     QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSlider, QStackedWidget,
     QTabWidget, QVBoxLayout, QWidget)
 
-import anime, anime_girl, blocks, globe, human_voice, model3d, robot, settings_window as prefs
+import anime, anime_girl, blocks, globe, human_voice, live3d, model3d, robot, settings_window as prefs
 
 CYAN, AMBER, RED, TEAL = "#29d3ff", "#ffb31f", "#ff4b5c", "#27e8c4"
 HEAD = "Bahnschrift"  # ships with Windows 10 and 11
@@ -658,7 +658,15 @@ class Window(QMainWindow):
         designs = DESIGNS.get(self.settings["character"], DESIGNS["Hologram"])
         kind = designs.get(self.settings["design"], next(iter(designs.values())))
         args = (self.app.current_look, lambda: self.app.called_at)
-        widget = model3d.Model3D(*args, kind) if isinstance(kind, str) else kind(*args)
+        if isinstance(kind, str) and self.wants_live(kind) and live3d.has(kind):
+            widget = live3d.Live3D(*args, kind, self.settings.get("full", False))
+        elif isinstance(kind, str):
+            if self.wants_live(kind):
+                self.app.messages.put("Downloading the live 3D model (once, about 7 MB)...")
+                live3d.fetch(kind, self.model_ready)
+            widget = model3d.Model3D(*args, kind)
+        else:
+            widget = kind(*args)
         widget.action = lambda: self.app.action
         widget.clicked.connect(self.app.wake_up)
         robot.ring_colour(self.settings["ring"])
@@ -669,6 +677,41 @@ class Window(QMainWindow):
         self.robot = widget
         self.stage.addWidget(widget)
         self.idle_move = time.time() + random.uniform(20, 40)
+
+    def wants_live(self, kind):
+        return live3d.READY and self.settings.get("live3d", True) and kind in live3d.MODELS
+
+    def model_ready(self, error):
+        """Runs in the download thread; the window rebuilds on its own clock."""
+        if error:
+            self.app.messages.put(f"Live 3D download failed: {error}")
+        else:
+            self.app.messages.put("Live 3D model ready.")
+            self.rebuild = True
+
+    def offer_live3d(self):
+        """Live 3D needs Qt WebEngine: ask once before downloading it."""
+        if live3d.READY or not self.settings.get("live3d", True):
+            return
+        if self.settings["character"] not in ("Female", "Male"):
+            return
+        from PySide6.QtWidgets import QMessageBox
+        import PySide6
+        yes = QMessageBox.question(
+            self, "MySystem", "Live 3D lets the character move like a real 3D character. "
+            "It needs Qt WebEngine, a free part of PySide6 (about 150 MB, once). Install it now?"
+            "\n\nالشخصية ثلاثية الأبعاد المتحركة تحتاج تنزيل Qt WebEngine مرة وحدة. أنزله الحين؟")
+        if yes != QMessageBox.Yes:
+            self.settings["live3d"] = False
+            self.f_live.setChecked(False)
+            prefs.write(self.settings)
+            return
+        python = sys.executable.replace("pythonw", "python")
+        subprocess.Popen([python, "-m", "pip", "install",
+                          f"PySide6=={PySide6.__version__}"],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        self.app.messages.put("Installing Qt WebEngine. When the black window closes, "
+                              "close MySystem and open it again.")
 
     def feature(self, key, value, state):
         state.setText("Active" if value else "Off")
@@ -759,6 +802,9 @@ class Window(QMainWindow):
         show(self.f_design.currentText())
         self.f_ring = combo(looks, "Colour", list(robot.RINGS), s["ring"])
         self.f_lively = check(looks, "Moves on its own now and then", s["lively"])
+        self.f_live = check(looks, "Live 3D movement for girls and boys (one-time download)",
+                            s.get("live3d", True))
+        self.f_full = check(looks, "Show the whole body (Live 3D)", s.get("full", False))
         looks.addRow("", label("Say: wave, dance, cheer, nod. بالعربي: لوح، ارقص، "
                                "شجعني، هز راسك", "small", wrap=True))
         self.f_name = QLineEdit(s["name"])
@@ -819,6 +865,7 @@ class Window(QMainWindow):
         self.settings.update(
             character=who, design=self.f_design.currentText(),
             ring=self.f_ring.currentText(), lively=self.f_lively.isChecked(),
+            live3d=self.f_live.isChecked(), full=self.f_full.isChecked(),
             name=self.f_name.text().strip() or "Jarvis", user=self.f_user.text().strip(),
             wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
@@ -840,6 +887,7 @@ class Window(QMainWindow):
         self.title.setText(self.name().upper())
         self.make_character()
         self.go(0)
+        QTimer.singleShot(300, self.offer_live3d)
 
     def save_and_test(self):
         self.save()
@@ -882,6 +930,9 @@ class Window(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def tick(self):
+        if getattr(self, "rebuild", False):
+            self.rebuild = False
+            self.make_character()
         self.status.setText("●  " + STATES[self.app.current_look()[0]])
         level = self.app.mic_level if self.settings["mic"] else 0
         self.wave.push(level)
@@ -975,8 +1026,12 @@ class Window(QMainWindow):
         self.close()
 
 def run(app):
+    if live3d.READY:
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     qt = QApplication.instance() or QApplication(sys.argv)
     qt.setStyleSheet(STYLE)
     window = Window(app)
     window.show()
+    QTimer.singleShot(1500, window.offer_live3d)
     qt.exec()

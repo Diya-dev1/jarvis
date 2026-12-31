@@ -7,7 +7,7 @@ import hashlib, io, os, urllib.request, zipfile
 RAW = "https://raw.githubusercontent.com/Diya-dev1/jarvis/main/"
 ZIP = "https://github.com/Diya-dev1/jarvis/archive/refs/heads/main.zip"
 HERE = os.path.dirname(os.path.abspath(__file__))
-KINDS = (".py", ".png", ".ico", ".txt")
+KINDS = (".py", ".png", ".ico", ".txt", ".js", ".html")
 
 def number(text):
     return int(text.strip() or 0)

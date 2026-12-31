@@ -48,7 +48,8 @@ DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
             "name": "Jarvis, جارفيس, ジャービス",
             "character": "Hologram", "design": "Globe",
-            "ring": "Cyan", "lively": True, "user": "", "hud": 0}
+            "ring": "Cyan", "lively": True, "user": "", "hud": 0,
+            "live3d": True, "full": False}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}

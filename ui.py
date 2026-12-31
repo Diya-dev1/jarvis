@@ -67,9 +67,11 @@ DESIGNS = {
     "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3", "Blonde": "f4",
                "Brown bun": "f5", "Ruby qipao": "f6", "Silver hair": "f8",
                "Gamer pink": "g1", "Gamer violet": "g3", "Gamer mint": "g5",
-               "Gothic (yours)": "goth"},
+               "Gothic (yours)": "goth", "Pink twin tails": "n1", "Sky idol": "n2",
+               "Ruby bob": "n3", "Silver violet": "n4"},
     "Male": {"Hoodie": "m1", "School": "m2",
-             "Gamer silver": "g2", "Gamer blue": "g4", "Gamer red": "g6"},
+             "Gamer silver": "g2", "Gamer blue": "g4", "Gamer red": "g6",
+             "White hair": "n5", "Purple hoodie": "n6"},
     "Blocks": {"Block buddy": blocks.Blocks},
     "Robot": {"Little robot": robot.Robot},
     "None": {"Rings only": blocks.Empty},
@@ -433,6 +435,7 @@ class Window(QMainWindow):
         self.pages.addWidget(self.settings_page())
         outer.addWidget(self.pages, 1)
         self.setCentralWidget(space)
+        self.setAcceptDrops(True)  # drop a PDF, picture or text file on the window
         for every, work in ((33, self.tick), (100, self.poll), (1500, self.measure),
                             (1000, self.clock_tick), (30 * 60 * 1000, self.fetch_weather)):
             timer = QTimer(self)
@@ -441,6 +444,16 @@ class Window(QMainWindow):
         self.measure()
         self.clock_tick()
         self.fetch_weather()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls()[:3]:
+            path = url.toLocalFile()
+            if path and os.path.isfile(path):
+                threading.Thread(target=self.app.read_dropped, args=(path,), daemon=True).start()
 
     # ---------- header and navigation ----------
     def header(self):
@@ -635,7 +648,7 @@ class Window(QMainWindow):
         typing.setSpacing(4)
         typing.addWidget(label("How can I help you today?", "hint"))
         self.entry = QLineEdit()
-        self.entry.setPlaceholderText("Type a command (English, العربية, ...)")
+        self.entry.setPlaceholderText("Type a command, or drop a file here (English, العربية, ...)")
         self.entry.returnPressed.connect(self.send)
         typing.addWidget(self.entry)
         send = QPushButton("➤")

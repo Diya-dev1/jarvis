@@ -1,4 +1,4 @@
-"""MySystem v33. Keep ui.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v34. Keep ui.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -201,6 +201,10 @@ def parse(text):
     if norm(text) in TABLE:
         cmd, lang = TABLE[norm(text)]
         return cmd, None, lang
+    for name in memory.data["routines"]:  # say a routine's name to run it
+        if norm(text) in (norm(name), norm("run " + name), norm("start " + name),
+                          norm("شغل " + name), norm("روتين " + name)):
+            return "routine", name, "ar" if re.search("[\u0600-\u06ff]", text) else "en"
     for cmd, prefixes in PREFIX.items():
         for i, p in enumerate(prefixes):
             if text.lower().startswith(p):
@@ -446,6 +450,8 @@ def run(cmd, arg, lang):
             messages.put("File: " + path)
         files.show(found[0])
         return say("found", lang, len(found))
+    elif cmd == "routine":
+        return run_routine(arg or "")
     elif cmd == "stop talking":
         return hush()
     elif cmd == "look screen":
@@ -470,10 +476,67 @@ def screen_picture():
     picture.convert("RGB").save(out, "JPEG", quality=70)
     return out.getvalue()
 
+def run_routine(name):
+    """Runs the steps of a saved routine, one after another."""
+    steps = memory.data["routines"].get(name.strip().lower())
+    if not steps:
+        return messages.put(f"No routine called {name}.")
+    messages.put(f"Routine: {name} ({len(steps)} steps)")
+    for step in steps:
+        found = parse(step)
+        if found:
+            run(*found)
+        elif step.lower().startswith(("open ", "افتح ")):
+            launcher.open_app(step.split(" ", 1)[1])
+        elif ai_ready():
+            commands.put(("ai", step, "en"))
+        time.sleep(0.6)
+
+def scheduler():
+    """Says reminders and runs routines at the times you set."""
+    while True:
+        now = datetime.now()
+        today, clock = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+        changed = False
+        for item in list(memory.data["schedules"]):
+            if item.get("time") == clock and item.get("last") != today:
+                item["last"], changed = today, True
+                what = item.get("what", "")
+                if what.lower().startswith("routine:"):
+                    commands.put(("routine", what.split(":", 1)[1].strip(), "en"))
+                else:
+                    speech.put((what, settings["reply"] or voice_lang() or "en"))
+                    messages.put("Reminder: " + what)
+                if item.get("repeat") != "daily":
+                    memory.data["schedules"].remove(item)
+        if changed:
+            memory.save()
+        time.sleep(20)
+
+DOCUMENTS = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
+             ".jpeg": "image/jpeg", ".webp": "image/webp"}
+TEXTS = (".txt", ".md", ".csv", ".json", ".log", ".py", ".html", ".js", ".ini", ".xml")
+
+def read_dropped(path):
+    """A file dropped on the window: the brain reads it and tells you about it."""
+    name, ext = os.path.basename(path), os.path.splitext(path)[1].lower()
+    if os.path.getsize(path) > 15 * 1024 * 1024:
+        return messages.put(f"{name} is too big (over 15 MB).")
+    question = f"I dropped the file {name} on you. Tell me briefly what it is and what matters in it."
+    messages.put("File: " + name)
+    if ext in TEXTS:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            commands.put(("ai", (question + "\n\n" + f.read()[:12000], None, None), "en"))
+    elif ext in DOCUMENTS and brain.has_key():
+        with open(path, "rb") as f:
+            commands.put(("ai", (question, None, (DOCUMENTS[ext], f.read())), "en"))
+    else:
+        messages.put(f"I can read PDF, pictures and text files{'' if brain.has_key() else ' (PDF and pictures need Gemini)'}.")
+
 def ai_ready():
     return brain.has_key() or settings.get("brain") == "Local"
 
-def think(data, image=None):
+def think(data, image=None, document=None):
     style = (f'Your name is {", ".join(names())}. '
              f'The user speaks these languages: {", ".join(settings["listen"])}. '
              + " ".join(f'When you speak {LANGUAGE_NAMES[code]} use the '
@@ -493,9 +556,9 @@ def think(data, image=None):
             if not brain.has_key():
                 raise RuntimeError(f"local brain: {e}. Is Ollama running?")
             messages.put(f"Local brain failed ({e}); using Gemini.")
-            result = brain.ask(data, reply_lang, allowed, style, image)
+            result = brain.ask(data, reply_lang, allowed, style, image, document)
     else:
-        result = brain.ask(data, reply_lang, allowed, style, image)
+        result = brain.ask(data, reply_lang, allowed, style, image, document)
     try:
         memory.save()
     except OSError:
@@ -524,6 +587,32 @@ def think(data, image=None):
                     f.write(value + "\n")
             elif kind == "todo":
                 assistant.add(value)
+            elif kind == "web_answer":
+                if reply:
+                    speech.put((reply, settings["reply"] or voice_lang() or lang))
+                    reply = ""
+                if brain.has_key():
+                    messages.put("Searching the web: " + value)
+                    answer = brain.web_answer(value, settings["reply"] or voice_lang(),
+                                              brain.PERSONALITIES.get(settings.get("personality"), ""))
+                    speech.put((answer, settings["reply"] or voice_lang() or lang))
+                else:
+                    launcher.browse("https://www.google.com/search?q=" + quote_plus(value))
+            elif kind == "routine_save":
+                name, _, steps = value.partition("|")
+                steps = [x.strip() for x in steps.split(";") if x.strip()]
+                memory.data["routines"][name.strip().lower()] = steps
+                memory.save()
+                messages.put(f"Routine saved: {name.strip()} ({len(steps)} steps)")
+            elif kind == "routine_run":
+                run_routine(value)
+            elif kind == "schedule":
+                when, _, rest = value.partition("|")
+                repeat, _, what = rest.partition("|")
+                memory.data["schedules"].append({"time": when.strip()[:5], "repeat": repeat.strip()
+                                                 or "once", "what": what.strip(), "last": ""})
+                memory.save()
+                messages.put(f"Scheduled at {when.strip()[:5]} ({repeat.strip() or 'once'}): {what.strip()}")
             elif kind == "remember":
                 memory.remember(value)
                 messages.put("Remembered: " + value)
@@ -986,7 +1075,7 @@ if __name__ == "__main__":
     memory.data["history"], memory.data["local_history"] = brain.history, brain.local_history
     window = new_window()
     settings_window.mic_names()  # before the mic thread starts
-    for target in (worker, speaker, listen, understand, check_update):
+    for target in (worker, speaker, listen, understand, check_update, scheduler):
         threading.Thread(target=target, daemon=True).start()
     say("online", "en")
     if window:

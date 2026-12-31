@@ -25,7 +25,21 @@ MODELS = {"f1": ("char_f1.vrm", None), "f2": ("char_f2.vrm", None),
           "f5": ("char_f5.vrm", None), "f6": ("char_f6.vrm", None),
           "f8": ("char_f2.vrm", {"hair": [215, 220, 235], "cloth": [120, 45, 65]}),
           "m1": ("char_m1.vrm", None), "m2": ("char_m2.vrm", None),
-          "goth": ("char_goth.glb", None)}  # your own Meshy model: body moves, no face rig
+          "goth": ("char_goth.glb", None),
+          # gamers: same models with a headset (and hair colours)
+          "g1": ("char_f1.vrm", {"hair": [235, 120, 175], "cloth": [45, 45, 60], "set": "#ff5fae"}),
+          "g2": ("char_m1.vrm", {"hair": [225, 230, 240], "cloth": [40, 42, 52], "set": "#3dff9a"}),
+          "g3": ("char_f3.vrm", {"hair": [150, 120, 230], "cloth": [55, 50, 80], "set": "#b48cff"}),
+          "g4": ("char_m2.vrm", {"hair": [70, 130, 230], "cloth": [35, 40, 55], "set": "#33d6ff"}),
+          "g5": ("char_f2.vrm", {"hair": [70, 190, 180], "cloth": [40, 50, 60], "set": "#4dffd2"}),
+          "g6": ("char_m1.vrm", {"hair": [200, 55, 55], "cloth": [185, 40, 50], "set": "#ffcc33"}),
+          # new looks
+          "n1": ("char_f3.vrm", {"hair": [245, 150, 200], "cloth": [235, 235, 245]}),
+          "n2": ("char_f4.vrm", {"hair": [140, 200, 245], "cloth": [70, 90, 160]}),
+          "n3": ("char_f5.vrm", {"hair": [200, 50, 60], "cloth": [40, 40, 50]}),
+          "n4": ("char_f6.vrm", {"hair": [225, 225, 235], "cloth": [60, 30, 90]}),
+          "n5": ("char_m2.vrm", {"hair": [235, 235, 245], "cloth": [25, 25, 35]}),
+          "n6": ("char_m1.vrm", {"hair": [150, 100, 220], "cloth": [235, 235, 240]})}  # your own Meshy model: body moves, no face rig
 SERVED = {"live3d.html", "live3d.js"} | {m for m, _ in MODELS.values()}
 downloading = set()
 server_port = None
@@ -116,7 +130,7 @@ class Live3D(QWidget):
         if proxy:
             proxy.installEventFilter(self)
         self.loaded = True
-        self.timer.start(50)
+        self.timer.start(33)
 
     def eventFilter(self, item, event):
         if event.type() == QEvent.MouseButtonPress:

@@ -37,7 +37,14 @@ find_file (words from the file name the user wants to find on this PC),
 remember (a short fact the user asked you to remember), forget (words of a fact to forget),
 project (name of a project to create or switch to), write_file ("file name|full text" to save
 in the current project, for plans and notes), read_file (file name in the current project).
+web_answer (a search query, when the question needs today's facts: news, scores, prices,
+weather elsewhere, release dates, anything after your knowledge; say a short "let me check"
+reply), routine_save ("routine name|step one;step two" with each step a simple command like
+"open discord" or "stream mode"), routine_run (routine name),
+schedule ("HH:MM|daily or once|what to say or routine:name"), read_doc (nothing; the user dropped
+a file and you were given it).
 If a picture of the screen is attached, it is what the user sees right now: use it.
+If a file is attached, the user dropped it on you: read it and answer about it.
 Add actions only when the user asks for them.
 Do exactly what was asked, nothing more. source is only for what the user named:
 steam or epic for a game, chrome, edge or firefox for a link; otherwise "".
@@ -82,8 +89,36 @@ def ask_local(text, reply_lang, commands, style, model, image=None):
     del local_history[:-16]
     return result
 
-def ask(data, reply_lang, commands, style="", image=None):
-    """data is typed text (str) or recorded speech (wav bytes); image is a JPEG."""
+def web_answer(query, reply_lang=None, style=""):
+    """Answers with live facts from Google Search (Gemini grounding). Plain text to speak."""
+    with open(KEY_FILE, encoding="utf-8-sig") as f:
+        key = f.read().strip()
+    rule = ("Answer in 1-3 short spoken sentences, no lists, links or symbols. " + style +
+            (f" Reply in this language: {reply_lang}." if reply_lang else
+             " Reply in the language of the question."))
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": rule}]},
+        "contents": [{"role": "user", "parts": [{"text": query}]}],
+        "tools": [{"google_search": {}}],
+    }).encode()
+    for i, model in enumerate(MODELS):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent", body,
+            {"Content-Type": "application/json", "x-goog-api-key": key})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                out = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404, 429, 503) or i == len(MODELS) - 1:
+                raise
+    parts = out["candidates"][0]["content"]["parts"]
+    return " ".join(p.get("text", "") for p in parts).strip()
+
+def ask(data, reply_lang, commands, style="", image=None, document=None):
+    """data is typed text (str) or recorded speech (wav bytes); image is a JPEG;
+    document is (mime type, bytes) for a dropped PDF or picture."""
     with open(KEY_FILE, encoding="utf-8-sig") as f:
         key = f.read().strip()
     if isinstance(data, str):
@@ -98,6 +133,9 @@ def ask(data, reply_lang, commands, style="", image=None):
     if image:
         parts.append({"inline_data": {"mime_type": "image/jpeg",
                                       "data": base64.b64encode(image).decode()}})
+    if document:
+        parts.append({"inline_data": {"mime_type": document[0],
+                                      "data": base64.b64encode(document[1]).decode()}})
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": history[-20:] + [{"role": "user", "parts": parts}],

@@ -8,7 +8,8 @@ import json, os, re
 HOME = os.path.expanduser("~")
 FILE = os.path.join(HOME, "mysystem_memory.json")
 PROJECTS = os.path.join(HOME, "Documents", "MySystem Projects")
-data = {"facts": [], "history": [], "local_history": [], "project": ""}
+data = {"facts": [], "history": [], "local_history": [], "project": "",
+        "routines": {}, "schedules": []}
 
 def load():
     try:
@@ -79,6 +80,12 @@ def context():
     lines = []
     if data["facts"]:
         lines.append("Things the user asked you to remember: " + "; ".join(data["facts"]) + ".")
+    if data.get("routines"):
+        lines.append("Saved routines (the user can run them by name): "
+                     + "; ".join(f"{k}: {', '.join(v)}" for k, v in data["routines"].items()) + ".")
+    if data.get("schedules"):
+        lines.append("Scheduled: " + "; ".join(f"{x['time']} {x['repeat']} {x['what']}"
+                                                for x in data["schedules"]) + ".")
     if data["project"]:
         lines.append(f"Current project: {data['project']}. Files in it: "
                      + (", ".join(files()) or "none yet") + ".")

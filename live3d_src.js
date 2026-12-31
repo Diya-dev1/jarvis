@@ -70,6 +70,24 @@ function recolour(tex, rgb) {
   return t;
 }
 
+function headset(colour) {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1b222c, roughness: 0.45, metalness: 0.3 });
+  const glow = new THREE.MeshBasicMaterial({ color: colour });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
+  add(new THREE.TorusGeometry(0.118, 0.009, 12, 48, Math.PI), dark, 0, 0.075, 0).scale.y = 1.18;
+  for (const side of [-1, 1]) {
+    add(new THREE.CylinderGeometry(0.034, 0.034, 0.028, 32), dark, side * 0.118, 0.06, 0).rotation.z = Math.PI / 2;
+    add(new THREE.TorusGeometry(0.022, 0.004, 8, 32), glow, side * 0.134, 0.06, 0).rotation.y = Math.PI / 2;
+  }
+  const f = sign === 1 ? -1 : 1;  // the mic sits in front of the mouth
+  const mic = new THREE.CatmullRomCurve3([new THREE.Vector3(f * 0.118, 0.05, 0.01 * f),
+    new THREE.Vector3(f * 0.1, 0.0, 0.085 * f), new THREE.Vector3(f * 0.045, 0.005, 0.11 * f)]);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(mic, 24, 0.0045, 8), dark));
+  add(new THREE.SphereGeometry(0.011, 16, 16), glow, f * 0.045, 0.005, 0.11 * f);
+  vrm.humanoid.getRawBoneNode("head").add(g);
+}
+
 function style(s) {
   const done = new Set();
   vrm.scene.traverse(o => {
@@ -85,6 +103,7 @@ function style(s) {
       m.needsUpdate = true;
     }
   });
+  if (s.set) headset(s.set);
 }
 
 const BONES = ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder",
@@ -230,7 +249,7 @@ window.load = async (url, styling) => {
     rest = {};
     for (const b of BONES) {
       const node = vrm.humanoid.getNormalizedBoneNode(b);
-      if (node) rest[b] = { node, now: new THREE.Quaternion() };
+      if (node) rest[b] = { node, now: new THREE.Quaternion(), mid: new THREE.Quaternion() };
     }
     hipsRest = rest.hips.node.position.clone();
     vrm.scene.updateMatrixWorld(true);
@@ -252,11 +271,12 @@ window.load = async (url, styling) => {
   sign = vrm.meta.metaVersion === "0" ? 1 : -1;
   vrm.scene.traverse(o => { o.frustumCulled = false; });
   scene.add(vrm.scene);
-  if (styling) style(styling);
+  if (styling && (styling.hair || styling.cloth)) style(styling);
+  else if (styling && styling.set) headset(styling.set);
   rest = {};
   for (const b of BONES) {
     const node = vrm.humanoid.getNormalizedBoneNode(b);
-    if (node) rest[b] = { node, now: new THREE.Quaternion() };
+    if (node) rest[b] = { node, now: new THREE.Quaternion(), mid: new THREE.Quaternion() };
   }
   hipsRest = rest.hips.node.position.clone();
   if (vrm.lookAt) vrm.lookAt.target = look;
@@ -301,7 +321,7 @@ function add(bone, x = 0, y = 0, z = 0) {
 }
 const face = {};
 let energy = 0, blinkAt = 2, blinkUntil = 0, mouthAt = 0, mouth = "aa", mouthSize = 0;
-let gaze = new THREE.Vector2(), gazeGoal = new THREE.Vector2(), gazeAt = 1, t = 0, hop = 0;
+let gaze = new THREE.Vector2(), gazeGoal = new THREE.Vector2(), gazeAt = 1, t = 0, hop = 0, hopMid = 0;
 let fidget = "", fidgetAt = 5, fidgetStart = -9;
 const ARM_DOWN = 1.22;
 
@@ -493,17 +513,20 @@ function animate(dt) {
   face.blink = t < blinkUntil && !(face.happy > 0.6) ? 1 : st === "muted" ? 0.35 : 0;
 
   // put it on the model, smoothly
-  const smooth = 1 - Math.exp(-dt * 10);
+  // two easing stages: moves start and stop softly, like a real body (no snapping)
+  const smooth = 1 - Math.exp(-dt * 11);
   for (const b in rest) {
     let [x, y, z] = pose[b] || [0, 0, 0];
     if (b === "leftUpperArm") z -= armRest;  // a model made in A-pose, not T-pose
     if (b === "rightUpperArm") z += armRest;
     euler.set(x * sign, y, z * sign);
     goal.setFromEuler(euler);
-    rest[b].now.slerp(goal, smooth);
+    rest[b].mid.slerp(goal, smooth);
+    rest[b].now.slerp(rest[b].mid, smooth);
     rest[b].node.quaternion.copy(rest[b].now);
   }
-  hop += (lift - hop) * Math.min(1, dt * 14);
+  hopMid += (lift - hopMid) * Math.min(1, dt * 16);
+  hop += (hopMid - hop) * Math.min(1, dt * 16);
   rest.hips.node.position.set(hipsRest.x + Math.sin(t * 0.5) * 0.012, hipsRest.y + hop - breath * 0.003, hipsRest.z);
   const em = vrm.expressionManager;
   for (const name of ["aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "happy", "relaxed",

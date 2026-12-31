@@ -32,19 +32,14 @@ QTabBar::tab:selected { background: #2bc4ee; color: #02121a; }
 QProgressBar { background: #061520; border: 1px solid #164b63; border-radius: 6px; height: 12px; }
 QProgressBar::chunk { background: #4dffd2; border-radius: 6px; }
 """
-DESIGNS = {  # character -> design name -> how to draw it
-    "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3",
-               "Blonde": "f4", "Brown bun": "f5", "Cartoon": anime_girl.AnimeGirl},
-    "Male": {"Hoodie": "m1", "School": "m2", "Astronaut": "astro", "Pirate": "pirate",
-             "Cartoon": anime.Anime},
-    "Animals": {"Penguin": "penguin", "Bunny": "bunny", "Teddy bear": "teddy",
-                "Frog": "frog", "Turtle": "turtle", "Cow": "cow", "Dino kid": "dino",
-                "Falcon": "falcon", "Lobster captain": "lobster"},
-    "Fun": {"Banana": "banana", "Taco": "taco", "Mushroom": "mushroom",
-            "Avocado": "avocado", "Orange": "orange", "Flashlight": "lantern",
-            "Fish bag": "goldfish"},
+DESIGNS = {
+    "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3", "Blonde": "f4",
+               "Brown bun": "f5", "Ruby qipao": "f6", "Silver hair": "f8",
+               "Gamer pink": "g1", "Gamer violet": "g3", "Gamer mint": "g5"},
+    "Male": {"Hoodie": "m1", "School": "m2",
+             "Gamer silver": "g2", "Gamer blue": "g4", "Gamer red": "g6"},
     "Blocks": {"Block buddy": blocks.Blocks},
-    "Robot": {"Little robot": robot.Robot, "Green bot": "polybot"},
+    "Robot": {"Little robot": robot.Robot},
     "None": {"Rings only": blocks.Empty},
 }
 STATES = {"idle": "Online", "listening": "Listening", "thinking": "Thinking",

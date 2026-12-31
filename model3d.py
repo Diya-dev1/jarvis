@@ -1,6 +1,5 @@
 """3D anime characters, shown as pictures of each face and pose.
-The models are CC0 (free to use): VRoid sample models and
-Polygonal Mind's 100Avatars (github.com/PolygonalMind/100Avatars)."""
+The models are VRoid sample models released as CC0 (free to use)."""
 import math, os, random, time
 
 from PySide6.QtCore import Qt, QRectF
@@ -12,11 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FACES = ("calm", "open", "blink", "talk1", "talk2", "talk3", "happy", "think",
          "wave1", "wave2", "cheer")
 
-def faded(path, soften):
+def faded(path):
     """Soft bottom edge, so the character sits inside the rings."""
     picture = QPixmap(path)
-    if not soften:
-        return picture
     fade = QLinearGradient(0, picture.height() * .78, 0, picture.height())
     fade.setColorAt(0, QColor(0, 0, 0, 255))
     fade.setColorAt(1, QColor(0, 0, 0, 0))
@@ -29,8 +26,7 @@ def faded(path, soften):
 class Model3D(Robot):
     def __init__(self, look, called_at, key):
         super().__init__(look, called_at)
-        bust = key[0] in "fm" and key[1:].isdigit()  # others show the whole body
-        self.faces = {n: faded(os.path.join(HERE, f"char_{key}_{n}.png"), bust) for n in FACES}
+        self.faces = {n: faded(os.path.join(HERE, f"char_{key}_{n}.png")) for n in FACES}
         self.mouth, self.mouth_at = "calm", 0.0
 
     def face_now(self, state, now):

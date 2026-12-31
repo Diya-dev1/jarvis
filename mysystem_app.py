@@ -1,9 +1,11 @@
-"""MySystem v3. Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v4. Keep brain.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import quote_plus
+
+import brain
 
 LANGS = ["en", "ar", "ja", "sw"]
 STT = {"en": "en-US", "ar": "ar-OM", "ja": "ja-JP", "sw": "sw-KE"}
@@ -179,11 +181,54 @@ def run(cmd, arg, lang):
         return messages.put(None)
     say("done", lang)
 
+def think(data):
+    result = brain.ask(data, settings["reply"],
+                       [c for c in COMMANDS if c not in ("yes", "no", "exit")])
+    actions = result.get("actions") or []
+    reply = result.get("reply") or ""
+    lang = result.get("lang") if result.get("lang") in LANGS else "en"
+    if not reply and not actions:
+        return
+    messages.put("You: " + (result.get("heard") or ""))
+    confirm = False
+    for a in actions[:5]:
+        kind, value = a.get("type"), str(a.get("value", ""))
+        try:
+            if kind == "open_app":
+                brain.open_app(value)
+            elif kind == "close_app":
+                brain.close_app(value)
+            elif kind == "open_url":
+                brain.open_url(value)
+            elif kind == "note":
+                with open(NOTES, "a", encoding="utf-8") as f:
+                    f.write(value + "\n")
+            elif kind == "timer":
+                t = threading.Timer(float(value) * 60, say, ["timeup", lang])
+                t.daemon = True
+                t.start()
+            elif kind == "command" and value in COMMANDS and value not in ("yes", "no", "exit"):
+                if value in ("start stream", "stop stream"):
+                    confirm = value
+                else:
+                    run(value, None, lang)
+        except Exception as e:
+            messages.put(f"Error: {e}")
+            reply = ""
+            say("error", lang)
+    if confirm:
+        run(confirm, None, lang)  # asks you to say yes
+    elif reply:
+        speech.put((reply, settings["reply"] or lang))
+
 def worker():
     while True:
         cmd, arg, lang = commands.get()
         try:
-            run(cmd, arg, lang)
+            if cmd == "ai":
+                think(arg)
+            else:
+                run(cmd, arg, lang)
         except Exception as e:
             messages.put(f"Error: {e}")
             say("error", lang)
@@ -218,12 +263,15 @@ def listen():
                 except sr.RequestError:
                     messages.put("No internet for speech.")
                     continue
+                raw = any(heard)
                 if settings["wake"]:
                     heard = [h if re.search(WAKE, h, re.I) else "" for h in heard]
                 found = next(filter(None, map(parse, heard)), None)
                 if found:
                     messages.put("You: " + next(h for h in heard if parse(h)))
                     commands.put(found)
+                elif brain.has_key() and raw and (not settings["wake"] or any(heard)):
+                    commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
                 elif any(heard):
                     messages.put("Heard: " + " / ".join(h for h in heard if h))
     except Exception as e:
@@ -234,6 +282,8 @@ def send(text):
     messages.put("You: " + text)
     if found:
         commands.put(found)
+    elif brain.has_key():
+        commands.put(("ai", text, "en"))
     else:
         say("unknown", "en")
 

@@ -1,0 +1,114 @@
+"""AI brain for MySystem. The API key lives outside the project folder."""
+import base64, difflib, glob, json, os, subprocess, urllib.error, urllib.request, webbrowser
+
+KEY_FILE = os.path.join(os.path.expanduser("~"), "mysystem_key.txt")
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+history = []  # recent turns, so you can have a conversation
+
+PROMPT = """You are MySystem, a voice assistant on a Windows gaming PC.
+The user speaks Arabic (often Gulf dialect), English, Japanese or Swahili.
+Correct likely speech mistakes. Refuse anything illegal or haram in Islam.
+Background chatter not meant for you: empty reply and no actions.
+Return only JSON: {"heard": str, "lang": "en"|"ar"|"ja"|"sw",
+"reply": short spoken answer, "actions": [{"type": str, "value": str}]}
+Action types: open_app (English app name), close_app (English app name),
+open_url (full https address), command (one of: %s),
+timer (minutes), note (text).
+Add actions only when the user asks for them."""
+
+def has_key():
+    return os.path.exists(KEY_FILE)
+
+def ask(data, reply_lang, commands):
+    """data is typed text (str) or recorded speech (wav bytes)."""
+    with open(KEY_FILE, encoding="utf-8-sig") as f:
+        key = f.read().strip()
+    if isinstance(data, str):
+        part = {"text": data}
+    else:
+        part = {"inline_data": {"mime_type": "audio/wav",
+                                "data": base64.b64encode(data).decode()}}
+    system = PROMPT % ", ".join(commands)
+    if reply_lang:
+        system += f"\nAlways write reply in this language: {reply_lang}."
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": history[-6:] + [{"role": "user", "parts": [part]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }).encode()
+    for i, model in enumerate(MODELS):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent", body,
+            {"Content-Type": "application/json", "x-goog-api-key": key})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                out = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 429, 503) or i == len(MODELS) - 1:
+                raise
+    text = out["candidates"][0]["content"]["parts"][0]["text"]
+    result = json.loads(text)
+    if result.get("heard"):
+        history.extend([
+            {"role": "user", "parts": [{"text": result["heard"]}]},
+            {"role": "model", "parts": [{"text": text}]}])
+        del history[:-6]
+    return result
+
+def clean(s):
+    return "".join(c for c in s.lower() if c.isalnum())
+
+def best(name, choices):
+    """Closest match, so small spelling mistakes still work."""
+    name = clean(name)
+    if name in choices:
+        return name
+    starts = [c for c in choices if len(name) > 3 and name in c]
+    if starts:
+        return min(starts, key=len)
+    found = difflib.get_close_matches(name, list(choices), 1, 0.75)
+    return found[0] if found else None
+
+def open_app(name):
+    apps = {}
+    for root in (os.environ.get("APPDATA", ""), os.environ.get("PROGRAMDATA", "")):
+        pattern = os.path.join(root, r"Microsoft\Windows\Start Menu\Programs\**\*.lnk")
+        for path in glob.glob(pattern, recursive=True):
+            title = os.path.splitext(os.path.basename(path))[0]
+            if "uninstall" not in title.lower():
+                apps[clean(title)] = path
+    match = best(name, apps)
+    if not match:
+        raise ValueError(f"app not found: {name}")
+    os.startfile(apps[match])
+
+PROTECTED = {"explorer", "python", "pythonw", "py", "pyw", "svchost", "csrss",
+             "winlogon", "wininit", "services", "lsass", "dwm", "system"}
+FORCE = {"discord", "steam", "rocketleague", "chrome", "msedge", "firefox", "spotify"}
+
+def close_app(name):
+    out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, errors="ignore").stdout
+    running = {}
+    for line in out.splitlines():
+        image = line.split('","')[0].strip('"')
+        stem = clean(image[:-4])
+        if image.lower().endswith(".exe") and stem not in PROTECTED:
+            running[stem] = image
+    name = {"googlechrome": "chrome", "google": "chrome", "edge": "msedge",
+            "obs": "obs64"}.get(clean(name), name)
+    match = best(name, running)
+    if not match:
+        raise ValueError(f"not running: {name}")
+    args = ["taskkill", "/im", running[match]]
+    if match in FORCE:  # these only hide in the tray without /f
+        args.append("/f")
+    if subprocess.run(args, capture_output=True).returncode:
+        raise ValueError(f"could not close {name}")
+
+def open_url(url):
+    if not url.startswith("https://"):
+        raise ValueError("only https addresses are allowed")
+    webbrowser.open(url)

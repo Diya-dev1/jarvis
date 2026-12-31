@@ -34,7 +34,7 @@ DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "human": True, "female": 0, "reply_name": "Same as me",
             "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
             "name": "Jarvis, جارفيس, ジャービス",
-            "look": "Anime girl"}
+            "character": "Anime 3D"}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}

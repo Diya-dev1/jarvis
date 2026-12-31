@@ -8,6 +8,14 @@ from PySide6.QtWidgets import QWidget
 COLOURS = {"idle": "#2bc4ee", "listening": "#4dffd2", "thinking": "#ffb14a",
            "speaking": "#8fe8ff", "muted": "#5b6a74"}
 
+RINGS = {"Cyan": ("#2bc4ee", "#8fe8ff"), "Pink": ("#ff6fb5", "#ffb3d8"),
+         "Green": ("#3ddc84", "#a5f7c4"), "Gold": ("#e8b23a", "#ffdd8a"),
+         "Purple": ("#9b7bff", "#cbbbff")}
+MOVES = {"wave": 2.2, "dance": 4.0, "cheer": 2.5, "nod": 1.5}  # seconds
+
+def ring_colour(name):
+    COLOURS["idle"], COLOURS["speaking"] = RINGS.get(name, RINGS["Cyan"])
+
 def colour(name, alpha=255):
     c = QColor(name)
     c.setAlpha(max(0, min(255, int(alpha))))
@@ -19,6 +27,7 @@ class Robot(QWidget):
     def __init__(self, look, called_at):
         super().__init__()
         self.look, self.called_at = look, called_at
+        self.action = lambda: ("", 0.0)  # (movement, when it started)
         self.energy, self.turn = 0.0, 0.0
         self.eye_x, self.eye_goal = 0.0, 0.0
         self.blink_at, self.glance_at = time.time() + 2, time.time() + 3
@@ -51,8 +60,21 @@ class Robot(QWidget):
         p.scale(scale, scale)
         main = COLOURS[state]
         self.rings(p, main, now)
+        move, since = self.moving(now)
+        if move == "dance":
+            p.translate(math.sin(since * 6) * 26, -abs(math.sin(since * 6)) * 16)
+            p.rotate(math.sin(since * 6) * 6)
+        elif move == "cheer":
+            p.translate(0, -abs(math.sin(since * 8)) * 18)
+        elif move == "nod":
+            p.translate(0, abs(math.sin(since * 9)) * 10)
         self.robot(p, main, state, now)
         p.end()
+
+    def moving(self, now):
+        move, started = self.action()
+        since = now - started
+        return (move, since) if since < MOVES.get(move, 0) else ("", 0.0)
 
     def rings(self, p, main, now):
         glow = QRadialGradient(QPointF(0, 0), 190)

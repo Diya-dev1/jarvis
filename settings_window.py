@@ -31,10 +31,11 @@ SENSITIVITY = {"Auto": None, "High (quiet room)": 150, "Normal": 350,
                "Low (noisy, gaming)": 900}
 DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "sensitivity": "Auto", "listen": ["en", "ar"], "pause": 9,
-            "human": True, "female": 0, "reply_name": "Same as me",
+            "human": True, "female": 1, "reply_name": "Same as me",
             "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
             "name": "Jarvis, جارفيس, ジャービス",
-            "character": "Anime 3D"}
+            "character": "Female", "design": "Short hair",
+            "ring": "Cyan", "lively": True}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}
@@ -46,7 +47,10 @@ STARTUP = os.path.join(os.environ.get("APPDATA", ""),
 def load():
     try:
         with open(FILE, encoding="utf-8") as f:
-            return {**DEFAULTS, **json.load(f)}
+            saved = {**DEFAULTS, **json.load(f)}
+        old = {"Anime 3D": "Female", "Anime girl": "Female", "Anime boy": "Male"}
+        saved["character"] = old.get(saved["character"], saved["character"])
+        return saved
     except (OSError, ValueError):
         return dict(DEFAULTS)
 

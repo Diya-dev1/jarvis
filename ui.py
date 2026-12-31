@@ -1,5 +1,5 @@
 """MySystem's main window (PySide6)."""
-import ctypes, os, shutil, subprocess, sys, threading, time
+import ctypes, os, random, shutil, subprocess, sys, threading, time
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QRectF, QTimer
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, 
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QProgressBar,
     QPushButton, QSlider, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-import anime, anime_girl, human_voice, model3d, robot, settings_window as prefs
+import anime, anime_girl, blocks, human_voice, model3d, robot, settings_window as prefs
 
 STYLE = """
 QMainWindow, QStackedWidget, #page { background: #04101a; }
@@ -32,6 +32,14 @@ QTabBar::tab:selected { background: #2bc4ee; color: #02121a; }
 QProgressBar { background: #061520; border: 1px solid #164b63; border-radius: 6px; height: 12px; }
 QProgressBar::chunk { background: #4dffd2; border-radius: 6px; }
 """
+DESIGNS = {  # character -> design name -> how to draw it
+    "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3",
+               "Cartoon": anime_girl.AnimeGirl},
+    "Male": {"Hoodie": "m1", "School": "m2", "Cartoon": anime.Anime},
+    "Blocks": {"Block buddy": blocks.Blocks},
+    "Robot": {"Robot": robot.Robot},
+    "None": {"Rings only": blocks.Empty},
+}
 STATES = {"idle": "Online", "listening": "Listening", "thinking": "Thinking",
           "speaking": "Speaking", "muted": "Mic off"}
 
@@ -171,15 +179,20 @@ class Window(QMainWindow):
         middle.addLayout(left, 3)
 
         centre = QVBoxLayout()
-        kind = {"Robot": robot.Robot, "Anime boy": anime.Anime,
-                "Anime girl": anime_girl.AnimeGirl}.get(self.settings["character"],
-                                                        model3d.Girl3D)
-        self.robot = kind(self.app.current_look, lambda: self.app.called_at)
-        self.robot.clicked.connect(self.app.wake_up)
+        self.stage = QVBoxLayout()
+        self.robot = None
+        self.make_character()
+        moves = QHBoxLayout()
+        moves.addStretch()
+        for text, name in (("Wave", "wave"), ("Dance", "dance"),
+                           ("Cheer", "cheer"), ("Nod", "nod")):
+            moves.addWidget(button(text, lambda n=name: self.app.move(n)))
+        moves.addStretch()
         self.status = label(name="status", centre=True)
         self.heard = label(name="heard", centre=True, wrap=True)
         self.reply = label(name="reply", centre=True, wrap=True)
-        centre.addWidget(self.robot, 1)
+        centre.addLayout(self.stage, 1)
+        centre.addLayout(moves)
         for item in (self.status, self.heard, self.reply):
             centre.addWidget(item)
         middle.addLayout(centre, 5)
@@ -209,6 +222,23 @@ class Window(QMainWindow):
         box.addLayout(row)
         outer.addWidget(bar)
         return page
+
+    def make_character(self):
+        """Builds the chosen character; works while the app is running."""
+        designs = DESIGNS.get(self.settings["character"], DESIGNS["Female"])
+        kind = designs.get(self.settings["design"], next(iter(designs.values())))
+        args = (self.app.current_look, lambda: self.app.called_at)
+        widget = model3d.Model3D(*args, kind) if isinstance(kind, str) else kind(*args)
+        widget.action = lambda: self.app.action
+        widget.clicked.connect(self.app.wake_up)
+        robot.ring_colour(self.settings["ring"])
+        if self.robot:
+            self.robot.hide()
+            self.stage.removeWidget(self.robot)
+            self.robot.deleteLater()
+        self.robot = widget
+        self.stage.addWidget(widget)
+        self.idle_move = time.time() + random.uniform(20, 40)
 
     # ---------- settings ----------
     def settings_page(self):
@@ -253,14 +283,26 @@ class Window(QMainWindow):
             form.addRow(text, row)
             return item
 
-        general, voice, mic, lang = tab("Name"), tab("Voice"), tab("Microphone"), tab("Languages")
+        looks, general, voice, mic, lang = (tab("Character"), tab("Name"), tab("Voice"),
+                                             tab("Microphone"), tab("Languages"))
+        self.f_look = combo(looks, "Who", list(DESIGNS), s["character"])
+        self.f_design = combo(looks, "Design", list(DESIGNS.get(s["character"],
+                              DESIGNS["Female"])), s["design"])
+
+        def fill(who):
+            self.f_design.clear()
+            self.f_design.addItems(list(DESIGNS[who]))
+
+        self.f_look.currentTextChanged.connect(fill)
+        self.f_ring = combo(looks, "Ring colour", list(robot.RINGS), s["ring"])
+        self.f_lively = check(looks, "Moves on its own now and then", s["lively"])
+        looks.addRow("", label("Say: wave, dance, cheer, nod. بالعربي: لوح، ارقص، "
+                               "شجعني، هز راسك", "dim", wrap=True))
         self.f_name = QLineEdit(s["name"])
         general.addRow("Call me", self.f_name)
         general.addRow("", label("Write it in English and Arabic with a comma, for example: "
                                  "Jarvis, جارفيس. I beep when I hear it.", "dim", wrap=True))
         self.f_wake = check(general, "Only answer after I hear my name", s["wake"])
-        self.f_look = combo(general, "Character (restart to change)", ["Anime 3D", "Anime girl", "Anime boy", "Robot"],
-                            s["character"])
         self.f_startup = check(general, "Open when Windows starts", os.path.exists(prefs.STARTUP))
         self.f_human = check(voice, "Human-like voice (Gemini, a bit slower)", s["human"])
         self.f_gender = combo(voice, "Voice type", ["Male", "Female"],
@@ -309,8 +351,12 @@ class Window(QMainWindow):
 
     def save(self):
         chosen = self.f_mic.currentText()
+        who = self.f_look.currentText()
+        if who != self.settings["character"] and who in ("Female", "Male"):
+            self.f_gender.setCurrentIndex(int(who == "Female"))  # matching voice
         self.settings.update(
-            character=self.f_look.currentText(),
+            character=who, design=self.f_design.currentText(),
+            ring=self.f_ring.currentText(), lively=self.f_lively.isChecked(),
             name=self.f_name.text().strip() or "Jarvis", wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
             voice=self.f_voice.text().strip(), speed=self.f_speed.value(),
@@ -326,6 +372,7 @@ class Window(QMainWindow):
         except OSError as e:
             self.app.messages.put(f"Startup setting failed: {e}")
         self.title.setText(self.name())
+        self.make_character()
         self.pages.setCurrentIndex(0)
 
     def save_and_test(self):
@@ -353,6 +400,10 @@ class Window(QMainWindow):
         level = self.app.mic_level if self.settings["mic"] else 0
         self.wave.push(level)
         self.meter.setValue(int(level * 100))
+        if time.time() > self.idle_move:
+            self.idle_move = time.time() + random.uniform(25, 60)
+            if self.settings["lively"] and self.app.current_look()[0] == "idle":
+                self.app.move(random.choice(("nod", "wave")))
 
     def measure(self):
         try:

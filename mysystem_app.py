@@ -1,4 +1,4 @@
-"""MySystem v15. Keep ui.py, model3d.py, girl_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v16. Keep ui.py, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -51,6 +51,10 @@ COMMANDS = {
  "next": "next|التالي|次|inayofuata",
  "screenshot": "screenshot;take a screenshot|صور الشاشه;لقطه شاشه|スクリーンショット;スクショ|piga picha ya skrini",
  "time": "time;what time is it|كم الساعه|今何時|saa ngapi",
+ "wave": "wave;say hi|لوح;لوح لي|手を振って|punga mkono",
+ "dance": "dance|ارقص|踊って|cheza ngoma",
+ "cheer": "cheer;cheer me up|شجعني|応援して|nishangilie",
+ "nod": "nod|هز راسك|うなずいて|tikisa kichwa",
  "yes": "yes|نعم;ايه|はい|ndiyo",
  "no": "no|لا|いいえ|hapana",
  "read notes": "read notes|اقرا الملاحظات|メモを読んで|soma maelezo",
@@ -185,6 +189,7 @@ preparing = threading.Event()
 voice_wave = None  # (start time, loudness list) while a natural voice plays
 pending = None  # (command, deadline)
 called_at = awake_until = 0.0
+action = ("", 0.0)  # current character movement
 
 def voice_lang():
     return settings["voice"].split("-")[0] or None
@@ -264,8 +269,15 @@ def obs_hotkey(key):
     for k in reversed(keys):
         pyautogui.keyUp(k)
 
+def move(name):
+    """Make the character wave, dance, cheer or nod."""
+    global action
+    action = (name, time.time())
+
 def run(cmd, arg, lang):
     global pending, choice
+    if cmd in ("wave", "dance", "cheer", "nod"):
+        return move(cmd)
     if cmd == "choose":
         asked, choice = choice[0], None
         source, always = arg

@@ -873,6 +873,17 @@ class Window(QMainWindow):
         mind.addRow("", label("Find files by voice: \"find file database project\" or "
                               "\"ابحث عن ملف المشروع\". It shows the file in File Explorer.",
                               "small", wrap=True))
+        mind.addRow("", label("Memory: say \"remember that ...\" and it keeps it, even after a "
+                              "restart. Projects: \"make a project called robot arm\", \"write a "
+                              "plan for it\", \"read the plan\". Screen: \"what's on my screen?\" "
+                              "Interrupt: say its name or \"stop\", or click the character.",
+                              "small", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(button("Open projects folder", lambda: os.startfile(
+            __import__("memory").project_dir()) if hasattr(os, "startfile") else None))
+        row.addWidget(button("Forget everything", self.forget_all))
+        row.addStretch()
+        mind.addRow("", row)
         self.check_ollama()
         tabs.currentChanged.connect(lambda i: self.nav.button(i + 1).setChecked(True))
 
@@ -917,6 +928,17 @@ class Window(QMainWindow):
         self.make_character()
         self.go(0)
         QTimer.singleShot(300, self.offer_live3d)
+
+    def forget_all(self):
+        from PySide6.QtWidgets import QMessageBox
+        import brain, memory
+        if QMessageBox.question(self, "MySystem", "Forget everything it remembers and the "
+                                "conversation so far? Project files stay.") == QMessageBox.Yes:
+            memory.data["facts"].clear()
+            brain.history.clear()
+            brain.local_history.clear()
+            memory.save()
+            self.app.messages.put("Memory cleared.")
 
     def check_ollama(self):
         def work():

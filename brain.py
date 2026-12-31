@@ -30,7 +30,11 @@ Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
 timer (minutes), note (text), todo (task text),
 reminder (value is "minutes|what to remind about"),
-find_file (words from the file name the user wants to find on this PC).
+find_file (words from the file name the user wants to find on this PC),
+remember (a short fact the user asked you to remember), forget (words of a fact to forget),
+project (name of a project to create or switch to), write_file ("file name|full text" to save
+in the current project, for plans and notes), read_file (file name in the current project).
+If a picture of the screen is attached, it is what the user sees right now: use it.
 Add actions only when the user asks for them.
 Do exactly what was asked, nothing more. source is only for what the user named:
 steam or epic for a game, chrome, edge or firefox for a link; otherwise "".
@@ -53,15 +57,16 @@ def local_models():
     except (OSError, ValueError):
         return None
 
-def ask_local(text, reply_lang, commands, style, model):
-    """The local brain: a model running in Ollama, free and offline. Text only."""
+def ask_local(text, reply_lang, commands, style, model, image=None):
+    """The local brain: a model running in Ollama, free and offline."""
     system = PROMPT % ", ".join(commands) + "\n" + style
     if reply_lang:
         system += f"\nAlways write reply in this language: {reply_lang}."
     body = json.dumps({
         "model": model, "stream": False, "format": "json", "think": False,
         "messages": [{"role": "system", "content": system}] + local_history[-16:]
-                    + [{"role": "user", "content": text}],
+                    + [dict({"role": "user", "content": text},
+                            **({"images": [base64.b64encode(image).decode()]} if image else {}))],
         "options": {"temperature": 0.7},
     }).encode()
     req = urllib.request.Request(OLLAMA + "/api/chat", body, {"Content-Type": "application/json"})
@@ -74,8 +79,8 @@ def ask_local(text, reply_lang, commands, style, model):
     del local_history[:-16]
     return result
 
-def ask(data, reply_lang, commands, style=""):
-    """data is typed text (str) or recorded speech (wav bytes)."""
+def ask(data, reply_lang, commands, style="", image=None):
+    """data is typed text (str) or recorded speech (wav bytes); image is a JPEG."""
     with open(KEY_FILE, encoding="utf-8-sig") as f:
         key = f.read().strip()
     if isinstance(data, str):
@@ -86,9 +91,13 @@ def ask(data, reply_lang, commands, style=""):
     system = PROMPT % ", ".join(commands) + "\n" + style
     if reply_lang:
         system += f"\nAlways write reply in this language: {reply_lang}."
+    parts = [part]
+    if image:
+        parts.append({"inline_data": {"mime_type": "image/jpeg",
+                                      "data": base64.b64encode(image).decode()}})
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": system}]},
-        "contents": history[-20:] + [{"role": "user", "parts": [part]}],
+        "contents": history[-20:] + [{"role": "user", "parts": parts}],
         "generationConfig": {"responseMimeType": "application/json"},
     }).encode()
     for i, model in enumerate(MODELS):

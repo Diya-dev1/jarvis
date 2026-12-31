@@ -1,4 +1,4 @@
-"""MySystem v27. Keep ui.py, files.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v28. Keep ui.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,6 +10,7 @@ from urllib.parse import quote_plus
 import assistant
 import brain
 import files
+import memory
 import human_voice
 import orb
 import launcher
@@ -59,6 +60,8 @@ COMMANDS = {
  "yes": "yes|نعم;ايه|はい|ndiyo",
  "no": "no|لا|いいえ|hapana",
  "read notes": "read notes|اقرا الملاحظات|メモを読んで|soma maelezo",
+ "look screen": "look at my screen;look at the screen;what's on my screen;what is on my screen;check my screen;what am i looking at|شوف الشاشه;شوف شاشتي;شو في الشاشه;وش في الشاشه;وش اللي في الشاشه|画面を見て|angalia skrini",
+ "stop talking": "stop talking;be quiet;quiet;shut up|اسكت;خلاص اسكت;وقف الكلام|静かに|nyamaza",
  "local brain": "switch to your local brain;switch to local brain;use your local brain;use local brain;local brain;go offline|استخدم العقل المحلي;شغل العقل المحلي;حول للعقل المحلي;العقل المحلي|ローカル脳に切り替えて|tumia ubongo wa ndani",
  "cloud brain": "switch to your cloud brain;switch to cloud brain;use gemini;switch to gemini;cloud brain;go online|استخدم جيميني;حول لجيميني;العقل السحابي;استخدم العقل السحابي|クラウド脳に切り替えて|tumia gemini",
  "exit": "exit;goodbye|مع السلامه|さようなら|kwaheri",
@@ -147,9 +150,25 @@ def chime():
     except (ImportError, RuntimeError):
         pass
 
+interrupt = threading.Event()
+STOP_WORDS = {norm(w) for w in ("stop", "stop talking", "stop it", "enough", "quiet", "be quiet",
+              "shut up", "ok stop", "okay stop", "wait", "اسكت", "خلاص", "بس", "وقف", "يكفي",
+              "كفايه", "خلاص بس", "اسكت شوي")}
+
+def hush():
+    """Stops talking right away, like interrupting a person."""
+    while not speech.empty():
+        try:
+            speech.get_nowait()
+        except queue.Empty:
+            break
+    if speaking.is_set() or preparing.is_set():
+        interrupt.set()
+
 def wake_up():
     """Called by name, or by clicking the robot."""
     global called_at, awake_until
+    hush()
     called_at, awake_until = time.time(), time.time() + 10
     threading.Thread(target=chime, daemon=True).start()
 
@@ -264,9 +283,20 @@ def speaker():
             speaking.set()
             spoken += 1
             voice_wave = (time.time(), levels)
+            interrupt.clear()
             mci(f'open "{path}" type mpegvideo alias v', None, 0, 0)
-            mci("play v wait", None, 0, 0)
+            mci("play v", None, 0, 0)
+            state = ctypes.create_unicode_buffer(32)
+            while not interrupt.is_set():
+                time.sleep(0.05)
+                mci("status v mode", state, 32, 0)
+                if state.value != "playing":
+                    break
+            mci("stop v", None, 0, 0)
             mci("close v", None, 0, 0)
+            if interrupt.is_set():
+                messages.put("(stopped)")
+                interrupt.clear()
             voice_wave = None
         except Exception as e:
             messages.put(f"Voice problem: {e}")
@@ -381,15 +411,34 @@ def run(cmd, arg, lang):
             messages.put("File: " + path)
         files.show(found[0])
         return say("found", lang, len(found))
+    elif cmd == "stop talking":
+        return hush()
+    elif cmd == "look screen":
+        thinking.set()
+        question = {"ar": "شوف شاشتي وقل لي باختصار وش تشوف وأي شي يفيدني."}.get(
+            lang, "Look at my screen and tell me briefly what you see and anything useful.")
+        return think(question, screen_picture())
     elif cmd == "exit":
         return messages.put(None)
     import winsound
     winsound.Beep(1200, 90)
 
+SCREEN = re.compile(r"\bscreen\b|on my monitor|what am i looking at|شاشه|شاشة|شاشتي", re.I)
+
+def screen_picture():
+    """What is on the main screen now, as a small JPEG for the brain."""
+    import io
+    from PIL import ImageGrab
+    picture = ImageGrab.grab()
+    picture.thumbnail((1400, 1400))
+    out = io.BytesIO()
+    picture.convert("RGB").save(out, "JPEG", quality=70)
+    return out.getvalue()
+
 def ai_ready():
     return brain.has_key() or settings.get("brain") == "Local"
 
-def think(data):
+def think(data, image=None):
     style = (f'Your name is {", ".join(names())}. '
              f'The user speaks these languages: {", ".join(settings["listen"])}. '
              f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
@@ -397,25 +446,31 @@ def think(data):
              + brain.PERSONALITIES.get(settings.get("personality"), ""))
     if settings.get("user"):
         style += f' The user\'s name is {settings["user"]}.'
+    style += " " + memory.context()
     reply_lang = settings["reply"] or voice_lang()
     allowed = [c for c in COMMANDS if c not in ("yes", "no", "exit")]
     if settings.get("brain") == "Local" and isinstance(data, str):
         try:
             result = brain.ask_local(data, reply_lang, allowed, style,
-                                     settings.get("local_model") or "qwen3.5:9b")
+                                     settings.get("local_model") or "qwen3.5:9b", image)
         except (OSError, ValueError, KeyError) as e:
             if not brain.has_key():
                 raise RuntimeError(f"local brain: {e}. Is Ollama running?")
             messages.put(f"Local brain failed ({e}); using Gemini.")
-            result = brain.ask(data, reply_lang, allowed, style)
+            result = brain.ask(data, reply_lang, allowed, style, image)
     else:
-        result = brain.ask(data, reply_lang, allowed, style)
+        result = brain.ask(data, reply_lang, allowed, style, image)
+    try:
+        memory.save()
+    except OSError:
+        pass
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
     lang = str(result.get("lang") or "en")[:2]
     if not reply and not actions:
         return
-    messages.put("You: " + (result.get("heard") or ""))
+    if result.get("heard"):
+        messages.put("You: " + result["heard"])
     confirm = False
     for a in actions[:5]:
         kind, value = a.get("type"), str(a.get("value", ""))
@@ -431,6 +486,21 @@ def think(data):
                     f.write(value + "\n")
             elif kind == "todo":
                 assistant.add(value)
+            elif kind == "remember":
+                memory.remember(value)
+                messages.put("Remembered: " + value)
+            elif kind == "forget":
+                memory.forget(value)
+            elif kind == "project":
+                messages.put("Project folder: " + memory.use_project(value))
+            elif kind == "write_file":
+                name, _, text = value.partition("|")
+                messages.put("Saved: " + memory.write(name, text or name))
+            elif kind == "read_file":
+                name, text = memory.read(value)
+                messages.put("Reading: " + name)
+                return think(f"Here is the file {name} from my project:\n{text}\n\n"
+                             "Tell me what is in it, briefly and clearly.")
             elif kind == "find_file":
                 found = files.find(value)
                 for path in found:
@@ -468,7 +538,7 @@ def worker():
         try:
             if cmd == "ai":
                 thinking.set()
-                think(arg)
+                think(*arg) if isinstance(arg, tuple) else think(arg)
             else:
                 run(cmd, arg, lang)
         except launcher.Choose as asked:
@@ -533,8 +603,23 @@ def understand():
             return ""
 
     while True:
-        audio, loud = heard_audio.get()
+        audio, loud, barge = heard_audio.get()
         audio = louder(audio, sr)
+        if barge:  # it was talking: only "stop" or its name can cut in
+            try:
+                said = [recognize(audio, l) for l in settings["listen"][:2]]
+            except Exception:
+                continue
+            for text in filter(None, said):
+                found_name, rest = strip_name(text)
+                if found_name or norm(rest) in STOP_WORDS:
+                    hush()
+                    if found_name:
+                        wake_up()
+                    if rest and norm(rest) not in STOP_WORDS:
+                        heard_audio.put((audio, loud, False))
+                    break
+            continue
         thinking.set()
         try:
             heard = []
@@ -570,9 +655,11 @@ def understand():
             messages.put("You: " + next(h for h in heard if parse(h)))
             commands.put(found)
         elif settings.get("brain") == "Local" and any(heard):
-            commands.put(("ai", max(heard, key=len), "en"))  # the local brain reads text
+            text = max(heard, key=len)  # the local brain reads text
+            commands.put(("ai", (text, screen_picture() if SCREEN.search(text) else None), "en"))
         elif brain.has_key() and (any(heard) or unclear):
-            commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
+            picture = screen_picture() if any(SCREEN.search(h) for h in heard) else None
+            commands.put(("ai", (audio.get_wav_data(convert_rate=16000), picture), "en"))
         elif any(heard):
             messages.put("Heard: " + " / ".join(h for h in heard if h))
         elif loud:
@@ -603,10 +690,15 @@ def listen():
                     audio = r.listen(mic, timeout=3, phrase_time_limit=15)
                 except sr.WaitTimeoutError:
                     continue
-                # skip if the mic is off or it heard our own voice
-                if not settings["mic"] or speaking.is_set() or spoken != before:
+                if not settings["mic"]:
                     continue
-                heard_audio.put((audio, mic_peak > r.energy_threshold * 2))
+                loud = mic_peak > r.energy_threshold * 2
+                # while it talks, only a loud voice can interrupt (never its own quiet echo)
+                if speaking.is_set() or spoken != before:
+                    if mic_peak > r.energy_threshold * 3:
+                        heard_audio.put((audio, loud, True))
+                    continue
+                heard_audio.put((audio, loud, False))
     except Exception as e:
         messages.put(f"Mic problem: {e}")
 
@@ -616,7 +708,7 @@ def send(text):
     if found:
         commands.put(found)
     elif ai_ready():
-        commands.put(("ai", text, "en"))
+        commands.put(("ai", (text, screen_picture() if SCREEN.search(text) else None), "en"))
     else:
         say("unknown", "en")
 
@@ -829,6 +921,10 @@ def classic_window():
 
 if __name__ == "__main__":
     settings["reply"] = REPLY_CHOICES.get(settings["reply_name"])
+    memory.load()  # remembers facts and the last conversation between restarts
+    brain.history[:] = memory.data["history"][-20:]
+    brain.local_history[:] = memory.data["local_history"][-16:]
+    memory.data["history"], memory.data["local_history"] = brain.history, brain.local_history
     window = new_window()
     settings_window.mic_names()  # before the mic thread starts
     for target in (worker, speaker, listen, understand, check_update):

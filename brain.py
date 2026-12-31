@@ -6,6 +6,15 @@ import launcher
 KEY_FILE = os.path.join(os.path.expanduser("~"), "mysystem_key.txt")
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
 history = []  # recent turns, so you can have a conversation
+local_history = []
+OLLAMA = "http://127.0.0.1:11434"
+PERSONALITIES = {
+    "Jarvis (witty)": "Personality: like J.A.R.V.I.S. from Iron Man. Calm, polite, quick, "
+                      "with dry British wit and a light joke now and then. Call the user sir, "
+                      "or by name if you know it. Never rude, never long.",
+    "Friendly": "Personality: warm, relaxed and friendly, like a good friend.",
+    "Short and serious": "Personality: serious and to the point. One short sentence when possible.",
+}
 
 PROMPT = """You are MySystem, a voice companion on a Windows
 gaming PC. Talk like a relaxed, friendly person, not a robot: everyday words,
@@ -20,7 +29,8 @@ Return only JSON: {"heard": str, "lang": two-letter language code of the reply,
 Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
 timer (minutes), note (text), todo (task text),
-reminder (value is "minutes|what to remind about").
+reminder (value is "minutes|what to remind about"),
+find_file (words from the file name the user wants to find on this PC).
 Add actions only when the user asks for them.
 Do exactly what was asked, nothing more. source is only for what the user named:
 steam or epic for a game, chrome, edge or firefox for a link; otherwise "".
@@ -34,6 +44,35 @@ If the audio is unclear but clearly meant for you, ask them to say it again."""
 
 def has_key():
     return os.path.exists(KEY_FILE)
+
+def local_models():
+    """Models installed in Ollama on this PC, or None when Ollama is not running."""
+    try:
+        with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=2) as r:
+            return [m["name"] for m in json.load(r).get("models", [])]
+    except (OSError, ValueError):
+        return None
+
+def ask_local(text, reply_lang, commands, style, model):
+    """The local brain: a model running in Ollama, free and offline. Text only."""
+    system = PROMPT % ", ".join(commands) + "\n" + style
+    if reply_lang:
+        system += f"\nAlways write reply in this language: {reply_lang}."
+    body = json.dumps({
+        "model": model, "stream": False, "format": "json", "think": False,
+        "messages": [{"role": "system", "content": system}] + local_history[-16:]
+                    + [{"role": "user", "content": text}],
+        "options": {"temperature": 0.7},
+    }).encode()
+    req = urllib.request.Request(OLLAMA + "/api/chat", body, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        answer = json.load(r)["message"]["content"]
+    result = json.loads(answer[answer.find("{"): answer.rfind("}") + 1])
+    result.setdefault("heard", text)
+    local_history.extend([{"role": "user", "content": text},
+                          {"role": "assistant", "content": answer}])
+    del local_history[:-16]
+    return result
 
 def ask(data, reply_lang, commands, style=""):
     """data is typed text (str) or recorded speech (wav bytes)."""

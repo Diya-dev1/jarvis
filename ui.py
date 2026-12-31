@@ -407,7 +407,7 @@ def button(text, action, name=None):
 
 # ---------- window ----------
 class Window(QMainWindow):
-    NAV = ["Home", "Character", "Name", "Voice", "Microphone", "Languages"]
+    NAV = ["Home", "Character", "Name", "Voice", "Microphone", "Languages", "Brain"]
 
     def __init__(self, app):
         super().__init__()
@@ -589,6 +589,7 @@ class Window(QMainWindow):
         s = self.settings
         self.switches = {}
         for key, text, on in (("mic", "Voice recognition", s["mic"]),
+                              ("local", "Local brain (offline, free)", s.get("brain") == "Local"),
                               ("wake", "Wake word", s["wake"]),
                               ("human", "Human voice", s["human"]),
                               ("lively", "Lively character", s["lively"]),
@@ -717,6 +718,10 @@ class Window(QMainWindow):
         state.setText("Active" if value else "Off")
         state.setObjectName("active" if value else "off")
         state.setStyleSheet("")  # applies the new colour
+        if key == "local":
+            self.app.commands.put(("local brain" if value else "cloud brain", None, "en"))
+            self.f_brain.setCurrentText("Local" if value else "Gemini")
+            return
         if key == "startup":
             try:
                 prefs.set_startup(value)
@@ -774,8 +779,8 @@ class Window(QMainWindow):
             form.addRow(text, row)
             return item
 
-        looks, general, voice, mic, lang = (tab("Character"), tab("Name"), tab("Voice"),
-                                             tab("Microphone"), tab("Languages"))
+        looks, general, voice, mic, lang, mind = (tab("Character"), tab("Name"), tab("Voice"),
+                                                   tab("Microphone"), tab("Languages"), tab("Brain"))
         self.f_look = combo(looks, "Who", list(DESIGNS), s["character"])
         self.f_design = combo(looks, "Design", list(DESIGNS.get(s["character"],
                               DESIGNS["Hologram"])), s["design"])
@@ -847,6 +852,28 @@ class Window(QMainWindow):
             self.f_listen[code].setChecked(code in s["listen"])
             grid.addWidget(self.f_listen[code], i // 3, i % 3)
         lang.addRow("I speak (fewer is faster)", grid)
+        self.f_brain = combo(mind, "Brain", ["Gemini", "Local"], s.get("brain", "Gemini"))
+        mind.addRow("", label("Gemini: smart, needs internet and your key. Local: runs on your "
+                              "own PC with Ollama, free and offline. Say \"switch to your local "
+                              "brain\" or \"استخدم العقل المحلي\".", "small", wrap=True))
+        self.f_model = QLineEdit(s.get("local_model", "qwen3.5:9b"))
+        mind.addRow("Local model", self.f_model)
+        mind.addRow("", label("For your RX 7900 GRE: qwen3.5:9b (fast) or gemma4:12b (smarter). "
+                              "Download it once with: ollama pull qwen3.5:9b", "small", wrap=True))
+        self.ollama = label("", "small", wrap=True)
+        mind.addRow("Ollama", self.ollama)
+        row = QHBoxLayout()
+        row.addWidget(button("Get Ollama (free)",
+                             lambda: __import__("webbrowser").open("https://ollama.com/download")))
+        row.addWidget(button("Check again", self.check_ollama))
+        row.addStretch()
+        mind.addRow("", row)
+        self.f_persona = combo(mind, "Personality", list(__import__("brain").PERSONALITIES),
+                               s.get("personality", "Jarvis (witty)"))
+        mind.addRow("", label("Find files by voice: \"find file database project\" or "
+                              "\"ابحث عن ملف المشروع\". It shows the file in File Explorer.",
+                              "small", wrap=True))
+        self.check_ollama()
         tabs.currentChanged.connect(lambda i: self.nav.button(i + 1).setChecked(True))
 
         row = QHBoxLayout()
@@ -866,6 +893,8 @@ class Window(QMainWindow):
             character=who, design=self.f_design.currentText(),
             ring=self.f_ring.currentText(), lively=self.f_lively.isChecked(),
             live3d=self.f_live.isChecked(), full=self.f_full.isChecked(),
+            brain=self.f_brain.currentText(), local_model=self.f_model.text().strip() or "qwen3.5:9b",
+            personality=self.f_persona.currentText(),
             name=self.f_name.text().strip() or "Jarvis", user=self.f_user.text().strip(),
             wake=self.f_wake.isChecked(),
             human=self.f_human.isChecked(), female=self.f_gender.currentIndex(),
@@ -888,6 +917,14 @@ class Window(QMainWindow):
         self.make_character()
         self.go(0)
         QTimer.singleShot(300, self.offer_live3d)
+
+    def check_ollama(self):
+        def work():
+            found = __import__("brain").local_models()
+            self.ollama_text = ("Not running. Install it, then open it once." if found is None
+                                else "Running. Models: " + (", ".join(found) or "none yet"))
+        self.ollama.setText("Checking...")
+        threading.Thread(target=work, daemon=True).start()
 
     def save_and_test(self):
         self.save()
@@ -930,6 +967,14 @@ class Window(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def tick(self):
+        if getattr(self, "ollama_text", None):
+            self.ollama.setText(self.ollama_text)
+            self.ollama_text = None
+        local = self.settings.get("brain") == "Local"
+        if self.switches["local"].isChecked() != local:
+            self.switches["local"].blockSignals(True)
+            self.switches["local"].setChecked(local)
+            self.switches["local"].blockSignals(False)
         if getattr(self, "rebuild", False):
             self.rebuild = False
             self.make_character()

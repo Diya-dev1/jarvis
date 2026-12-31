@@ -1,4 +1,4 @@
-"""MySystem v26. Keep ui.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v27. Keep ui.py, files.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 
 import assistant
 import brain
+import files
 import human_voice
 import orb
 import launcher
@@ -58,6 +59,8 @@ COMMANDS = {
  "yes": "yes|نعم;ايه|はい|ndiyo",
  "no": "no|لا|いいえ|hapana",
  "read notes": "read notes|اقرا الملاحظات|メモを読んで|soma maelezo",
+ "local brain": "switch to your local brain;switch to local brain;use your local brain;use local brain;local brain;go offline|استخدم العقل المحلي;شغل العقل المحلي;حول للعقل المحلي;العقل المحلي|ローカル脳に切り替えて|tumia ubongo wa ndani",
+ "cloud brain": "switch to your cloud brain;switch to cloud brain;use gemini;switch to gemini;cloud brain;go online|استخدم جيميني;حول لجيميني;العقل السحابي;استخدم العقل السحابي|クラウド脳に切り替えて|tumia gemini",
  "exit": "exit;goodbye|مع السلامه|さようなら|kwaheri",
 }
 PREFIX = {  # commands followed by free text
@@ -65,7 +68,10 @@ PREFIX = {  # commands followed by free text
  "type": ["type ", "اكتب "],
     "search": ["search ", "ابحث عن ", "検索", "tafuta "],
  "note": ["note ", "ملاحظه ", "ملاحظة ", "メモして", "andika "],
+ "find file": ["find file ", "find my file ", "where is my file ", "ابحث عن ملف ", "دور ملف ",
+               "وين ملف ", "ファイルを探して", "tafuta faili "],
 }
+PREFIX = {"find file": PREFIX.pop("find file"), **PREFIX}  # before "search"
 TEXT = {
  "online": "MySystem ready.|النظام جاهز.|システム準備完了。|Mfumo uko tayari.",
  "done": "Done.|تم.|完了しました。|Imekamilika.",
@@ -78,6 +84,11 @@ TEXT = {
  "empty": "No notes.|ما فيه ملاحظات.|メモはありません。|Hakuna maelezo.",
  "which": "Which one: {}?|أي واحد: {}؟|どれですか：{}？|Ipi: {}?",
  "error": "That did not work.|ما ضبط الأمر.|失敗しました。|Imeshindikana.",
+ "local on": "Local brain online, sir. {} running right here on your PC. No internet, no bills.|العقل المحلي شغال. {} يشتغل على جهازك بدون إنترنت وببلاش.|ローカル脳に切り替えました。{}がこのPCで動いています。|Ubongo wa ndani uko tayari: {}.",
+ "local off": "Local brain is not ready. Install Ollama from ollama dot com, then download {}.|العقل المحلي مو جاهز. نزل برنامج أولاما، وبعدها نزل {}.|ローカル脳の準備ができていません。Ollamaを入れて{}をダウンロードしてください。|Ubongo wa ndani haujawa tayari. Sakinisha Ollama na {}.",
+ "cloud on": "Back on the cloud brain, sir. Gemini at your service.|رجعنا للعقل السحابي، جيميني جاهز.|クラウド脳に戻りました。|Nimerudi kwa Gemini.",
+ "found": "I found {} matches. The best one is open in File Explorer.|لقيت {} نتايج، وفتحت لك أقربها في مستكشف الملفات.|{}件見つかりました。一番近いものを表示しました。|Nimepata {}. Nimefungua bora zaidi.",
+ "not found": "I couldn't find that file.|ما لقيت الملف.|ファイルが見つかりません。|Sikupata faili hiyo.",
 }
 OPEN = {"open discord": "discord://", "open steam": "steam://open/main",
         "open youtube": "https://youtube.com",
@@ -173,7 +184,9 @@ def parse(text):
         for i, p in enumerate(prefixes):
             if text.lower().startswith(p):
                 lang = (LANGS[min(i, 3)] if cmd == "search" else ["en", "ar", "ar"][i]
-                        if cmd == "add task" else ["en", "ar", "ar", "ja", "sw"][i])
+                        if cmd == "add task" else ["en", "en", "en", "ar", "ar", "ar", "ja",
+                                                    "sw"][i] if cmd == "find file"
+                        else ["en", "ar", "ar", "ja", "sw"][i])
                 return cmd, text[len(p):].strip(), lang
 
 settings = {"reply": None, "female": 0, "wake": False, "mic": True,
@@ -345,18 +358,58 @@ def run(cmd, arg, lang):
             return say("empty", lang)
         with open(NOTES, encoding="utf-8") as f:
             return speech.put((f.read(), settings["reply"] or lang))
+    elif cmd == "local brain":
+        model = settings.get("local_model") or "qwen3.5:9b"
+        found = brain.local_models()
+        if found is None or not any(m.split(":")[0] == model.split(":")[0] for m in found):
+            messages.put(f"Local brain not ready: install Ollama (ollama.com), then run: ollama pull {model}")
+            return say("local off", lang, model)
+        settings["brain"] = "Local"
+        settings_window.write(settings)
+        messages.put(f"Brain: {model} (local)")
+        return say("local on", lang, model.replace(":", " "))
+    elif cmd == "cloud brain":
+        settings["brain"] = "Gemini"
+        settings_window.write(settings)
+        messages.put("Brain: Gemini (cloud)")
+        return say("cloud on", lang)
+    elif cmd == "find file":
+        found = files.find(arg or "")
+        if not found:
+            return say("not found", lang)
+        for path in found:
+            messages.put("File: " + path)
+        files.show(found[0])
+        return say("found", lang, len(found))
     elif cmd == "exit":
         return messages.put(None)
     import winsound
     winsound.Beep(1200, 90)
 
+def ai_ready():
+    return brain.has_key() or settings.get("brain") == "Local"
+
 def think(data):
-    result = brain.ask(data, settings["reply"] or voice_lang(),
-                       [c for c in COMMANDS if c not in ("yes", "no", "exit")],
-                       f'Your name is {", ".join(names())}. '
-                       f'The user speaks these languages: {", ".join(settings["listen"])}. '
-                       f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
-                       f'When you speak English use {settings["dialect_en"]} phrasing.')
+    style = (f'Your name is {", ".join(names())}. '
+             f'The user speaks these languages: {", ".join(settings["listen"])}. '
+             f'When you speak Arabic use the {settings["dialect_ar"]} dialect. '
+             f'When you speak English use {settings["dialect_en"]} phrasing. '
+             + brain.PERSONALITIES.get(settings.get("personality"), ""))
+    if settings.get("user"):
+        style += f' The user\'s name is {settings["user"]}.'
+    reply_lang = settings["reply"] or voice_lang()
+    allowed = [c for c in COMMANDS if c not in ("yes", "no", "exit")]
+    if settings.get("brain") == "Local" and isinstance(data, str):
+        try:
+            result = brain.ask_local(data, reply_lang, allowed, style,
+                                     settings.get("local_model") or "qwen3.5:9b")
+        except (OSError, ValueError, KeyError) as e:
+            if not brain.has_key():
+                raise RuntimeError(f"local brain: {e}. Is Ollama running?")
+            messages.put(f"Local brain failed ({e}); using Gemini.")
+            result = brain.ask(data, reply_lang, allowed, style)
+    else:
+        result = brain.ask(data, reply_lang, allowed, style)
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
     lang = str(result.get("lang") or "en")[:2]
@@ -378,6 +431,12 @@ def think(data):
                     f.write(value + "\n")
             elif kind == "todo":
                 assistant.add(value)
+            elif kind == "find_file":
+                found = files.find(value)
+                for path in found:
+                    messages.put("File: " + path)
+                if found:
+                    files.show(found[0])
             elif kind == "reminder":
                 minutes, _, about = value.partition("|")
                 t = threading.Timer(float(minutes) * 60, speech.put, [(about, lang)])
@@ -510,6 +569,8 @@ def understand():
         if found:
             messages.put("You: " + next(h for h in heard if parse(h)))
             commands.put(found)
+        elif settings.get("brain") == "Local" and any(heard):
+            commands.put(("ai", max(heard, key=len), "en"))  # the local brain reads text
         elif brain.has_key() and (any(heard) or unclear):
             commands.put(("ai", audio.get_wav_data(convert_rate=16000), "en"))
         elif any(heard):
@@ -554,7 +615,7 @@ def send(text):
     messages.put("You: " + text)
     if found:
         commands.put(found)
-    elif brain.has_key():
+    elif ai_ready():
         commands.put(("ai", text, "en"))
     else:
         say("unknown", "en")

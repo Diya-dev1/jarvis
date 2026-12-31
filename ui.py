@@ -330,11 +330,7 @@ class Window(QMainWindow):
         self.f_speed = slider(voice, "Speed", -40, 40, s["speed"])
         self.f_pitch = slider(voice, "Pitch", -40, 40, s["pitch"])
 
-        import speech_recognition as sr
-        try:
-            found = sr.Microphone.list_microphone_names()
-        except Exception:
-            found = []
+        found = prefs.mic_names()
         mics = ["Default"] + [f"{i}: {n}" for i, n in enumerate(found)]
         index = s["mic_index"]
         self.f_mic = combo(mic, "Microphone (restart after changing)", mics,

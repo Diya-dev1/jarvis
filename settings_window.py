@@ -3,6 +3,19 @@ import asyncio, json, os, threading
 import tkinter as tk
 from tkinter import ttk
 FILE = os.path.join(os.path.expanduser("~"), "mysystem_settings.json")
+MICS = None
+
+def mic_names():
+    """Lists microphones once, before the mic is in use: asking the sound driver
+    again while the mic is listening crashes Python on some PCs."""
+    global MICS
+    if MICS is None:
+        try:
+            import speech_recognition as sr
+            MICS = sr.Microphone.list_microphone_names()
+        except Exception:
+            MICS = []
+    return MICS
 STT = {"en": "en-US", "ar": "ar-OM", "ja": "ja-JP", "sw": "sw-KE", "hi": "hi-IN",
        "ur": "ur-PK", "fr": "fr-FR", "es": "es-ES", "tr": "tr-TR", "ko": "ko-KR"}
 # name: (speech code, male voice, female voice)
@@ -147,7 +160,7 @@ def open_window(root, settings, preview, mic_level):
     threading.Thread(target=fetch, daemon=True).start()
 
     mics = ["Default"] + [f"{i}: {n}" for i, n in
-                          enumerate(sr.Microphone.list_microphone_names())]
+                          enumerate(mic_names())]
     index = settings["mic_index"]
     mic = combo(mic_tab, "Microphone (restart after changing)", mics,
                 "Default" if index is None else mics[min(index + 1, len(mics) - 1)])

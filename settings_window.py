@@ -47,8 +47,8 @@ DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
             "human": True, "female": 1, "reply_name": "Same as me",
             "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
             "name": "Jarvis, جارفيس, ジャービス",
-            "character": "Female", "design": "Short hair",
-            "ring": "Cyan", "lively": True}
+            "character": "Hologram", "design": "Globe",
+            "ring": "Cyan", "lively": True, "user": "", "hud": 0}
 NAMES = {"en": "English", "ar": "العربية", "ja": "日本語", "sw": "Kiswahili",
          "hi": "हिन्दी", "ur": "اردو", "fr": "Français", "es": "Español",
          "tr": "Türkçe", "ko": "한국어"}

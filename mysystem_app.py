@@ -1,4 +1,4 @@
-"""MySystem v36. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v37. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -7,9 +7,11 @@ import subprocess, urllib.request
 from datetime import datetime
 from urllib.parse import quote_plus
 
-import agent
 import assistant
-import camera
+try:  # optional helpers: never stop Jarvis from starting
+    import agent, camera
+except ImportError:
+    agent = camera = None
 import brain
 import offline_voice
 import wakeword
@@ -172,7 +174,8 @@ STOP_WORDS = {norm(w) for w in ("stop", "stop talking", "stop it", "enough", "qu
 
 def hush():
     """Stops talking right away, like interrupting a person."""
-    agent.stop_now = True
+    if agent:
+        agent.stop_now = True
     while not speech.empty():
         try:
             speech.get_nowait()
@@ -536,7 +539,7 @@ def switch_brain(name, lang):
     return say("local on", lang, model.replace(":", " "))
 
 def look_camera(lang, question=None):
-    if not camera.ready():
+    if not camera or not camera.ready():
         messages.put("Camera needs one add-on. Run: py -3.13 -m pip install opencv-python")
         return say("no camera", lang, "Install opencv-python first, then ask again."
                    if lang != "ar" else "نزل opencv-python أول.")

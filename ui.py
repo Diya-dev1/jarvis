@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
     QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSlider, QStackedWidget,
     QTabWidget, QVBoxLayout, QWidget)
 
-import anime, anime_girl, blocks, globe, human_voice, live3d, model3d, robot, settings_window as prefs
+import anime, anime_girl, blocks, face, globe, human_voice, live3d, model3d, robot, settings_window as prefs
 
 CYAN, AMBER, RED, TEAL = "#29d3ff", "#ffb31f", "#ff4b5c", "#27e8c4"
 HEAD = "Bahnschrift"  # ships with Windows 10 and 11
@@ -62,20 +62,7 @@ QProgressBar::chunk {{ background: {TEAL}; border-radius: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #1f6f96; border-radius: 4px; }}
 """
-DESIGNS = {
-    "Hologram": {"Globe": globe.Globe},
-    "Female": {"Short hair": "f1", "Long hair": "f2", "Cat ears": "f3", "Blonde": "f4",
-               "Brown bun": "f5", "Ruby qipao": "f6", "Silver hair": "f8",
-               "Gamer pink": "g1", "Gamer violet": "g3", "Gamer mint": "g5",
-               "Gothic (yours)": "goth", "Pink twin tails": "n1", "Sky idol": "n2",
-               "Ruby bob": "n3", "Silver violet": "n4"},
-    "Male": {"Hoodie": "m1", "School": "m2",
-             "Gamer silver": "g2", "Gamer blue": "g4", "Gamer red": "g6",
-             "White hair": "n5", "Purple hoodie": "n6"},
-    "Blocks": {"Block buddy": blocks.Blocks},
-    "Robot": {"Little robot": robot.Robot},
-    "None": {"Rings only": blocks.Empty},
-}
+DESIGNS = {"Face": {"Agent face": face.Face}}  # only the agent face now
 STATES = {"idle": "ONLINE", "listening": "LISTENING", "thinking": "THINKING",
           "speaking": "SPEAKING", "muted": "MIC OFF"}
 WEATHER = {0: ("☀", "Clear"), 1: ("🌤", "Mostly clear"), 2: ("⛅", "Partly cloudy"),
@@ -415,8 +402,8 @@ class Window(QMainWindow):
     def __init__(self, app):
         super().__init__()
         self.app, self.settings = app, app.settings
-        if not self.settings.get("hud"):  # first start of the new look: show the hologram
-            self.settings.update(hud=1, character="Hologram", design="Globe")
+        if self.settings.get("character") not in DESIGNS:  # characters were replaced by the face
+            self.settings.update(hud=1, character="Face", design="Agent face")
             prefs.write(self.settings)
         self.cpu_before = self.net_before = None
         self.weather_text = None
@@ -670,7 +657,7 @@ class Window(QMainWindow):
 
     def make_character(self):
         """Builds the chosen character; works while the app is running."""
-        designs = DESIGNS.get(self.settings["character"], DESIGNS["Hologram"])
+        designs = DESIGNS.get(self.settings["character"], DESIGNS["Face"])
         kind = designs.get(self.settings["design"], next(iter(designs.values())))
         args = (self.app.current_look, lambda: self.app.called_at)
         if isinstance(kind, str) and self.wants_live(kind) and live3d.has(kind):
@@ -878,7 +865,7 @@ class Window(QMainWindow):
                                                    tab("Microphone"), tab("Languages"), tab("Brain"))
         self.f_look = combo(looks, "Who", list(DESIGNS), s["character"])
         self.f_design = combo(looks, "Design", list(DESIGNS.get(s["character"],
-                              DESIGNS["Hologram"])), s["design"])
+                              DESIGNS["Face"])), s["design"])
 
         def fill(who):
             self.f_design.clear()
@@ -902,11 +889,12 @@ class Window(QMainWindow):
         show(self.f_design.currentText())
         self.f_ring = combo(looks, "Colour", list(robot.RINGS), s["ring"])
         self.f_lively = check(looks, "Moves on its own now and then", s["lively"])
-        self.f_live = check(looks, "Live 3D movement for girls and boys (one-time download)",
-                            s.get("live3d", True))
-        self.f_full = check(looks, "Show the whole body (Live 3D)", s.get("full", False))
-        looks.addRow("", label("Say: wave, dance, cheer, nod. بالعربي: لوح، ارقص، "
-                               "شجعني، هز راسك", "small", wrap=True))
+        self.f_live = check(looks, "Live 3D", False)
+        self.f_full = check(looks, "Whole body", False)
+        for old in (self.f_live, self.f_full, preview):
+            old.setVisible(False)
+        looks.addRow("", label("The face moves its eyes and mouth as it listens and talks. "
+                               "Say: nod, dance, cheer. بالعربي: هز راسك، ارقص، شجعني", "small", wrap=True))
         self.f_name = QLineEdit(s["name"])
         general.addRow("Call me", self.f_name)
         general.addRow("", label("Write it in English and Arabic with a comma, for example: "

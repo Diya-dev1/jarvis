@@ -970,7 +970,7 @@ class Window(QMainWindow):
                               "small", wrap=True))
         self.f_persona = combo(mind, "Personality", list(__import__("brain").PERSONALITIES),
                                s.get("personality", "Jarvis (witty)"))
-        self.f_quality = combo(mind, "Cloud brain (Smart thinks better, Fast answers quicker)", ["Smart", "Fast"], s.get("quality", "Smart"))
+        self.f_quality = combo(mind, "Cloud brain (Smart thinks better, Fast answers quicker)", ["Smart", "Fast"], s.get("quality", "Fast"))
         mind.addRow("", label("Find files by voice: \"find file database project\" or "
                               "\"ابحث عن ملف المشروع\". It shows the file in File Explorer.",
                               "small", wrap=True))
@@ -1168,7 +1168,7 @@ class Window(QMainWindow):
                 self.reply.setText("")
             elif msg.startswith("MySystem: "):
                 self.reply.setText(msg[10:][:260])
-            elif msg.startswith("Voice: "):
+            elif msg.startswith(("Voice: ", "Speed: ")):
                 self.engine.setText(msg)
             elif msg.startswith("👂"):
                 self.heard.setText("👂  I'm listening... go ahead")

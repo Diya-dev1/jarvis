@@ -67,29 +67,26 @@ class Bot(face.Face):
 
         self.arms(p, state, moving, now, called)
 
-        # body
-        body = QRectF(-78, 20, 156, 150)
-        shell(p, body, 78, 80)
-        p.setPen(QPen(c("#aab3c0"), 2))
-        line = QPainterPath()
-        line.moveTo(-76, 118)
-        line.lineTo(-24, 122)
-        line.lineTo(-20, 132)
-        line.lineTo(20, 132)
-        line.lineTo(24, 122)
-        line.lineTo(76, 118)
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(line)
+        # neck, tucked under the head and into the body
+        shell(p, QRectF(-34, -26, 68, 60), 14, dark=True)
+        # body: wide shoulders, soft egg-shaped bottom
+        shape = QPainterPath()
+        shape.moveTo(0, 8)
+        shape.cubicTo(70, 8, 96, 40, 92, 92)
+        shape.cubicTo(88, 146, 46, 186, 0, 186)
+        shape.cubicTo(-46, 186, -88, 146, -92, 92)
+        shape.cubicTo(-96, 40, -70, 8, 0, 8)
+        g = QLinearGradient(-90, 10, 80, 186)
+        g.setColorAt(0, c("#ffffff"))
+        g.setColorAt(0.5, c("#e4e9f0"))
+        g.setColorAt(1, c("#a9b3c2"))
         p.setPen(Qt.NoPen)
-        p.setBrush(c("#ffffff", 150))
-        p.drawEllipse(QRectF(-58, 40, 26, 46))  # shine
+        p.setBrush(QBrush(g))
+        p.drawPath(shape)
         # chest light pulses with the voice
         pulse = 0.35 + 0.65 * (self.mouth if state == "speaking" else 0.3 + 0.2 * math.sin(now * 2))
         p.setBrush(c(glow.name(), 200 * pulse))
         p.drawEllipse(QPointF(0, 78), 7, 7)
-
-        # neck
-        shell(p, QRectF(-28, -2, 56, 30), 12, dark=True)
 
         # head tilts with feelings
         p.save()
@@ -102,8 +99,8 @@ class Bot(face.Face):
     def arms(self, p, state, moving, now, called):
         for side in (-1, 1):
             p.save()
-            p.translate(side * 80, 40)
-            swing = 4 * math.sin(now * 1.6 + side)
+            p.translate(side * 90, 48)
+            swing = 14 + 4 * math.sin(now * 1.6 + side)
             if moving == "wave" and side == 1:
                 swing = -140 + 25 * math.sin(now * 12)
             elif moving == "cheer":
@@ -115,7 +112,7 @@ class Bot(face.Face):
             elif state == "speaking":
                 swing += 8 * math.sin(now * 3 + side) * min(1, self.mouth * 2)
             p.rotate(side * -swing if side == 1 else swing)
-            shell(p, QRectF(-15 if side == -1 else -15, -8, 30, 92), 15)
+            shell(p, QRectF(-18, -12, 36, 104), 18)
             p.restore()
 
     def head(self, p, glow, state, mood, now, called):

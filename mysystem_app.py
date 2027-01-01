@@ -1,4 +1,4 @@
-"""MySystem v40. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, bot.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v41. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, bot.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -200,8 +200,23 @@ STOP_WORDS = {norm(w) for w in ("stop", "stop talking", "stop it", "enough", "qu
               "shut up", "ok stop", "okay stop", "wait", "اسكت", "خلاص", "بس", "وقف", "يكفي",
               "كفايه", "خلاص بس", "اسكت شوي")}
 
+turn = 0
+clock = {}  # when you stopped talking, when it understood, when it had an answer
+
+def show_speed():
+    """One honest line per answer: how long you waited, and for what."""
+    if "stop" not in clock or "words" not in clock:
+        return
+    now = time.time()
+    got = clock.get("heard", clock["stop"])
+    messages.put(f"Speed: {now - clock['stop']:.1f}s (hearing {got - clock['stop']:.1f}, "
+                 f"thinking {clock['words'] - got:.1f}, voice {now - clock['words']:.1f})")
+    clock.clear()
+
 def hush():
     """Stops talking right away, like interrupting a person."""
+    global turn
+    turn += 1  # sentences still being written for the old answer are dropped
     made.clear()
     if agent:
         agent.stop_now = True
@@ -423,6 +438,7 @@ def speaker():
             kind = "waveaudio" if path.endswith(".wav") else "mpegvideo"
             mci(f'open "{path}" type {kind} alias v', None, 0, 0)
             mci("play v", None, 0, 0)
+            show_speed()
             state = ctypes.create_unicode_buffer(32)
             while not interrupt.is_set():
                 time.sleep(0.05)
@@ -757,6 +773,17 @@ def think(data, image=None, document=None):
     if settings.get("user"):
         style += f' The user\'s name is {settings["user"]}.'
     style += " " + memory.context()
+    brain.set_quality(settings.get("quality", "Fast"))
+    mine, started = turn, []
+
+    def sentence(words, spoken_lang):
+        """Speaks each sentence the moment the brain has written it."""
+        if turn != mine:
+            return  # you interrupted
+        clock.setdefault("words", time.time())
+        started.append(words)
+        speech.put((words, settings["reply"] or voice_lang() or spoken_lang or "en"))
+
     reply_lang = settings["reply"] or voice_lang()
     allowed = [c for c in COMMANDS if c not in ("yes", "no", "exit")]
     if settings.get("brain") == "Local" and isinstance(data, str):
@@ -767,21 +794,23 @@ def think(data, image=None, document=None):
             if not brain.has_key():
                 raise RuntimeError(f"local brain: {e}. Is Ollama running?")
             messages.put(f"Local brain failed ({e}); using Gemini.")
-            result = brain.ask(data, reply_lang, allowed, style, image, document)
+            result = brain.ask(data, reply_lang, allowed, style, image, document, sentence)
     else:
-        result = brain.ask(data, reply_lang, allowed, style, image, document)
+        result = brain.ask(data, reply_lang, allowed, style, image, document, sentence)
     try:
         memory.save()
     except OSError:
         pass
     global emotion, pending, pending_task
-    brain.set_quality(settings.get("quality", "Smart"))
+    clock.setdefault("words", time.time())
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
     emotion = (str(result.get("emotion") or "neutral"), time.time())
     lang = str(result.get("lang") or "en")[:2]
     if not reply and not actions:
         return
+    if started:
+        reply = ""  # already being spoken
     if result.get("heard"):
         messages.put("You: " + result["heard"])
     confirm = False
@@ -807,7 +836,7 @@ def think(data, image=None, document=None):
                     messages.put("Searching the web: " + value)
                     answer = brain.web_answer(value, settings["reply"] or voice_lang(),
                                               brain.PERSONALITIES.get(settings.get("personality"), ""))
-                    speech.put((answer, settings["reply"] or voice_lang() or lang))
+                    talk(answer, settings["reply"] or voice_lang() or lang)
                 else:
                     launcher.browse("https://www.google.com/search?q=" + quote_plus(value))
             elif kind == "routine_save":
@@ -1001,6 +1030,7 @@ def understand():
             messages.put(f"No internet for speech ({type(e).__name__}).")
             thinking.clear()
             continue
+        clock["heard"] = time.time()
         raw = any(heard)
         called = [strip_name(h) for h in heard if h]
         awake = time.time() < awake_until
@@ -1072,6 +1102,8 @@ def listen():
                     if mic_peak > r.energy_threshold * 3:
                         heard_audio.put((audio, loud, True))
                     continue
+                clock.clear()
+                clock["stop"] = time.time() - r.pause_threshold
                 heard_audio.put((audio, loud, False))
     except Exception as e:
         messages.put(f"Mic problem: {e}")
@@ -1298,7 +1330,10 @@ if __name__ == "__main__":
     if not settings.get("fast"):  # v39: answer sooner after you stop talking
         settings.update(fast=1, pause=min(settings.get("pause", 6), 6))
         settings_window.write(settings)
-    brain.set_quality(settings.get("quality", "Smart"))
+    if settings.get("quick") != 1:  # v41: quick like a phone assistant
+        settings.update(quick=1, quality="Fast", human=False)
+        settings_window.write(settings)
+    brain.set_quality(settings.get("quality", "Fast"))
     if settings.get("brain") == "Local" and settings.get("local_model"):
         threading.Thread(target=brain.warm_local, args=(settings["local_model"],), daemon=True).start()
     memory.load()  # remembers facts and the last conversation between restarts

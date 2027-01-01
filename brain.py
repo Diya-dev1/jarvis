@@ -1,5 +1,5 @@
 """AI brain for MySystem. The API key lives outside the project folder."""
-import base64, difflib, json, os, subprocess, urllib.error, urllib.request
+import base64, difflib, json, os, re, subprocess, urllib.error, urllib.request
 
 import launcher
 
@@ -225,7 +225,67 @@ def step_json(system, text, image, local_model=None):
         answer = out["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(answer[answer.find("{"): answer.rfind("}") + 1])
 
-def ask(data, reply_lang, commands, style="", image=None, document=None):
+no_thinking_option = set()  # models that refused the "think less" setting
+
+def reply_so_far(text):
+    """The part of "reply" that has arrived in a half-finished JSON answer:
+    (words, finished, language)."""
+    start = re.search(r'"reply"\s*:\s*"', text)
+    if not start:
+        return "", False, None
+    raw = re.match(r'(?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*', text[start.end():]).group(0)
+    finished = text[start.end() + len(raw):][:1] == '"'
+    try:
+        words = json.loads('"' + raw + '"', strict=False)
+    except ValueError:
+        return "", False, None
+    words = re.sub(r"[\ud800-\udfff]", "", words)  # half of an emoji
+    lang = re.search(r'"lang"\s*:\s*"(\w\w)', text)
+    return words, finished, lang.group(1) if lang else None
+
+def stream(request, key, on_sentence=None):
+    """Asks Gemini and hands over each sentence as soon as it is written,
+    so the voice can start before the whole answer is ready."""
+    tries = [(m, think) for m in MODELS for think in (True, False)]
+    for i, (model, think) in enumerate(tries):
+        if think == (model in no_thinking_option):
+            continue
+        config = {"responseMimeType": "application/json"}
+        if think:
+            config["thinkingConfig"] = {"thinkingLevel": "low" if MODELS[0] == SMART[0] else "minimal"}
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:streamGenerateContent?alt=sse",
+            json.dumps({**request, "generationConfig": config}).encode(),
+            {"Content-Type": "application/json", "x-goog-api-key": key})
+        text, said = "", 0
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                for line in r:
+                    if not line.startswith(b"data:"):
+                        continue
+                    for c in json.loads(line[5:]).get("candidates", [])[:1]:
+                        for part in c.get("content", {}).get("parts", []):
+                            if not part.get("thought"):
+                                text += part.get("text", "")
+                    if on_sentence:
+                        words, finished, lang = reply_so_far(text)
+                        ends = [m.end() for m in re.finditer(r"[.!?؟。][\"')]*\s+", words)
+                                if m.end() - said >= 12]
+                        upto = len(words) if finished else (ends[-1] if ends else said)
+                        if words[said:upto].strip():
+                            on_sentence(words[said:upto].strip(), lang)
+                            said = upto
+            return text
+        except urllib.error.HTTPError as e:
+            if e.code == 400 and think:
+                no_thinking_option.add(model)
+                continue
+            if e.code not in (404, 429, 503) or i >= len(tries) - 2:
+                raise
+    raise RuntimeError("no Gemini model answered")
+
+def ask(data, reply_lang, commands, style="", image=None, document=None, on_sentence=None):
     """data is typed text (str) or recorded speech (wav bytes); image is a JPEG;
     document is (mime type, bytes) for a dropped PDF or picture."""
     with open(KEY_FILE, encoding="utf-8-sig") as f:
@@ -245,24 +305,9 @@ def ask(data, reply_lang, commands, style="", image=None, document=None):
     if document:
         parts.append({"inline_data": {"mime_type": document[0],
                                       "data": base64.b64encode(document[1]).decode()}})
-    body = json.dumps({
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": history[-20:] + [{"role": "user", "parts": parts}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }).encode()
-    for i, model in enumerate(MODELS):
-        req = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent", body,
-            {"Content-Type": "application/json", "x-goog-api-key": key})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                out = json.load(r)
-            break
-        except urllib.error.HTTPError as e:
-            if e.code not in (404, 429, 503) or i == len(MODELS) - 1:
-                raise
-    text = out["candidates"][0]["content"]["parts"][0]["text"]
+    request = {"systemInstruction": {"parts": [{"text": system}]},
+               "contents": history[-20:] + [{"role": "user", "parts": parts}]}
+    text = stream(request, key, on_sentence)
     result = json.loads(text)
     if result.get("heard"):
         history.extend([

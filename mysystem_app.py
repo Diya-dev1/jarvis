@@ -1,4 +1,4 @@
-"""MySystem v38. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v39. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -182,6 +182,7 @@ STOP_WORDS = {norm(w) for w in ("stop", "stop talking", "stop it", "enough", "qu
 
 def hush():
     """Stops talking right away, like interrupting a person."""
+    made.clear()
     if agent:
         agent.stop_now = True
     while not speech.empty():
@@ -331,6 +332,57 @@ def microsoft_voice(edge_tts, text, voice, lang, rate, pitch):
     engine.runAndWait()
     return path
 
+def make_voice(text, lang):
+    """Turns one sentence into a sound file: (path, loudness levels or None)."""
+    import edge_tts
+    voice = VOICES.get(lang, VOICES["en"])[settings["female"]]
+    if lang in settings_window.DIALECTS:
+        voice = dialect(lang)[1 + settings["female"]]
+    if voice_lang() == lang:
+        voice = settings["voice"]
+    rate, pitch = f'{settings["speed"]:+d}%', f'{settings["pitch"]:+d}Hz'
+    path, levels = None, None
+    if settings.get("voice_engine") == "Offline" and offline_voice.has(lang) \
+            and offline_voice.ready():
+        try:
+            path = offline_voice.speak(speakable(text), lang)
+        except Exception as e:
+            messages.put(f"Offline voice problem: {e}")
+    if not path and settings["human"] and not settings["voice"] \
+            and settings.get("voice_engine") != "Offline":
+        path, levels = natural(text, lang)
+        if not path:
+            messages.put("Voice: Microsoft (" + human_voice.problem + ")")
+    if not path:
+        path = microsoft_voice(edge_tts, text, voice, lang, rate, pitch)
+    return path, levels
+
+made = {}  # sentence -> future, so the next sentence is ready before this one ends
+maker = ThreadPoolExecutor(max_workers=1)
+
+def voice_for(text, lang):
+    job = made.pop((text, lang), None) or maker.submit(make_voice, text, lang)
+    return job.result()
+
+def prepare_next():
+    with speech.mutex:
+        upcoming = list(speech.queue)[:1]
+    for text, lang in upcoming:
+        if (text, lang) not in made:
+            made[(text, lang)] = maker.submit(make_voice, text, lang)
+
+def talk(reply, lang):
+    """Long answers are spoken sentence by sentence: the first one starts right away."""
+    parts = [x.strip() for x in re.split(r"(?<=[.!?؟。])\s+", reply.strip()) if x.strip()]
+    chunks = []
+    for part in parts:
+        if chunks and (len(chunks[-1]) < 40 or len(chunks) > 1 and len(chunks[-1]) + len(part) < 160):
+            chunks[-1] += " " + part
+        else:
+            chunks.append(part)
+    for chunk in chunks or [reply]:
+        speech.put((chunk, lang))
+
 def speaker():
     global spoken, voice_wave
     import edge_tts
@@ -339,26 +391,8 @@ def speaker():
         text, lang = speech.get()
         preparing.set()
         try:
-            voice = VOICES.get(lang, VOICES["en"])[settings["female"]]
-            if lang in settings_window.DIALECTS:
-                voice = dialect(lang)[1 + settings["female"]]
-            if voice_lang() == lang:
-                voice = settings["voice"]
-            rate, pitch = f'{settings["speed"]:+d}%', f'{settings["pitch"]:+d}Hz'
-            path, levels = None, None
-            if settings.get("voice_engine") == "Offline" and offline_voice.has(lang) \
-                    and offline_voice.ready():
-                try:
-                    path = offline_voice.speak(speakable(text), lang)
-                except Exception as e:
-                    messages.put(f"Offline voice problem: {e}")
-            if not path and settings["human"] and not settings["voice"] \
-                    and settings.get("voice_engine") != "Offline":
-                path, levels = natural(text, lang)
-                if not path:
-                    messages.put("Voice: Microsoft (" + human_voice.problem + ")")
-            if not path:
-                path = microsoft_voice(edge_tts, text, voice, lang, rate, pitch)
+            path, levels = voice_for(text, lang)
+            prepare_next()
             messages.put("MySystem: " + text)
             preparing.clear()
             speaking.set()
@@ -813,7 +847,7 @@ def think(data, image=None, document=None):
     if confirm:
         run(confirm, None, lang)  # asks you to say yes
     elif reply:
-        speech.put((reply, settings["reply"] or voice_lang() or lang))
+        talk(reply, settings["reply"] or voice_lang() or lang)
 
 def worker():
     while True:
@@ -837,11 +871,21 @@ def worker():
 mic_reads = 0
 
 def louder(audio, sr):
-    """Quiet mics: raise the recording so its loudest point is clear for Google."""
+    """Cleaner mic audio: removes fan hum and desk rumble (below ~100 Hz), then
+    raises quiet recordings so the loudest point is clear for the speech engine."""
     samples = array("h", audio.frame_data)
+    if audio.sample_width == 2 and samples:
+        rc = 1 / (2 * math.pi * 100)
+        k = rc / (rc + 1 / audio.sample_rate)
+        out, last_in, last_out = array("h"), samples[0], 0.0
+        for x in samples:
+            last_out = k * (last_out + x - last_in)
+            last_in = x
+            out.append(int(max(-32768, min(32767, last_out))))
+        samples = out
     peak = max((abs(x) for x in samples), default=0)
     if not 0 < peak < 12000:
-        return audio
+        return sr.AudioData(samples.tobytes(), audio.sample_rate, audio.sample_width)
     gain = min(20.0, 16000 / peak)
     samples = array("h", (max(-32768, min(32767, int(x * gain))) for x in samples))
     return sr.AudioData(samples.tobytes(), audio.sample_rate, audio.sample_width)
@@ -1225,6 +1269,11 @@ def classic_window():
 
 if __name__ == "__main__":
     settings["reply"] = REPLY_CHOICES.get(settings["reply_name"])
+    if not settings.get("fast"):  # v39: answer sooner after you stop talking
+        settings.update(fast=1, pause=min(settings.get("pause", 6), 6))
+        settings_window.write(settings)
+    if settings.get("brain") == "Local" and settings.get("local_model"):
+        threading.Thread(target=brain.warm_local, args=(settings["local_model"],), daemon=True).start()
     memory.load()  # remembers facts and the last conversation between restarts
     brain.history[:] = memory.data["history"][-20:]
     brain.local_history[:] = memory.data["local_history"][-16:]

@@ -80,7 +80,7 @@ def ask_local(text, reply_lang, commands, style, model, image=None):
         "messages": [{"role": "system", "content": system}] + local_history[-16:]
                     + [dict({"role": "user", "content": text},
                             **({"images": [base64.b64encode(image).decode()]} if image else {}))],
-        "options": {"temperature": 0.7},
+        "options": {"temperature": 0.7}, "keep_alive": "30m",  # stays loaded: fast answers
     }).encode()
     req = urllib.request.Request(OLLAMA + "/api/chat", body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -148,6 +148,15 @@ def gemini_text(system, text, search=False):
         if web.get("uri") and (web.get("title"), web["uri"]) not in links:
             links.append((web.get("title") or web["uri"], web["uri"]))
     return words, links
+
+def warm_local(model):
+    """Loads the local model into memory at start, so the first answer is not slow."""
+    body = json.dumps({"model": model, "prompt": "", "keep_alive": "30m"}).encode()
+    req = urllib.request.Request(OLLAMA + "/api/generate", body, {"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=120).read()
+    except Exception:
+        pass
 
 def research(topic, lang=None):
     """A short written report from live Google results, with sources."""

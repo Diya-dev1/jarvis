@@ -68,7 +68,7 @@ DIALECTS = {
 SENSITIVITY = {"Auto": None, "High (quiet room)": 150, "Normal": 350,
                "Low (noisy, gaming)": 900}
 DEFAULTS = {"voice": "", "speed": 0, "pitch": 0, "mic_index": None,
-            "sensitivity": "Auto", "listen": ["en", "ar"], "pause": 9,
+            "sensitivity": "Auto", "listen": ["en", "ar"], "pause": 6,
             "human": True, "female": 1, "reply_name": "Same as me",
             "wake": False, "dialect_ar": "Omani", "dialect_en": "American",
             "dialect_fr": "France", "dialect_es": "Spain", "dialect_ur": "Pakistan",

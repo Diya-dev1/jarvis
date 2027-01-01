@@ -1,4 +1,4 @@
-"""MySystem v41. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, bot.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v42. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, bot.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed

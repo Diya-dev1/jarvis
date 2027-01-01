@@ -171,7 +171,7 @@ class Bot(face.Face):
         g.setColorAt(0, c(light.name(), 90))
         g.setColorAt(1, c(light.name(), 0))
         p.setBrush(g)
-        p.drawEllipse(QPointF(cx, cy), size * 1.8, size * 1.4)
+        p.drawEllipse(QPointF(cx, cy), size * 1.8, size * 1.8)
         # eyebrow for angry / sad / surprised
         if abs(self.brow) > 0.2:
             p.setPen(QPen(c(light.name(), 220), 4, Qt.SolidLine, Qt.RoundCap))
@@ -187,7 +187,7 @@ class Bot(face.Face):
             # happy eyes: the dome shape ( ◠ )
             path = QPainterPath()
             r = QRectF(cx - size, cy - size * 0.9 * openness, size * 2, size * 1.8 * openness)
-            path.moveTo(r.left(), cy + 4)
+            path.arcMoveTo(r, 180)
             path.arcTo(r, 180, -180)
             path.closeSubpath()
             p.drawPath(path)
@@ -214,7 +214,7 @@ class Bot(face.Face):
         if opened < 2:  # little smile like the picture
             path = QPainterPath()
             r = QRectF(-width / 2, y - 8, width, 16 + 4 * max(0, self.smile))
-            path.moveTo(r.left(), y)
+            path.arcMoveTo(r, 180)
             path.arcTo(r, 180, 180)
             path.closeSubpath()
             p.drawPath(path)
@@ -223,3 +223,36 @@ class Bot(face.Face):
         p.drawRoundedRect(QRectF(-width / 2, y - 4, width, 8 + opened), 10, 10)
         p.setBrush(c("#0a1520", 200))
         p.drawRoundedRect(QRectF(-width / 2 + 5, y, width - 10, max(2, opened - 2)), 6, 6)
+
+class EyesMouth(Bot):
+    """Only the robot's glowing eyes and mouth: no head, no body."""
+    def draw(self, state, mood, moving, now, called):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        light = c(robot.COLOURS.get(state, robot.COLOURS["idle"]))
+        y = 3 * math.sin(now * 1.6)
+        if called < 0.45:  # hop when you call him
+            y -= 12 * math.sin(called / 0.45 * math.pi)
+        if moving == "nod":
+            y += 8 * math.sin(now * 9)
+        elif moving in ("dance", "cheer", "wave"):
+            y -= 8 * abs(math.sin(now * 6))
+        p.translate(w / 2, h / 2)
+        scale = min(w, h) / 200.0
+        if called < 1.2:  # a ring of light: "I heard you"
+            a = 1 - called / 1.2
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(c(light.name(), 200 * a), 4 * scale * a + 1))
+            r = (60 + 38 * (1 - a)) * scale
+            p.drawEllipse(QPointF(0, 0), r, r)
+        p.scale(scale, scale)
+        p.translate(0, y)
+        p.rotate(self.tilt)
+        p.translate(0, 24)  # eyes and mouth are drawn a little above 0
+        for side in (-1, 1):
+            self.screen_eye(p, side, light, state, mood)
+        p.translate(0, 8)
+        p.scale(1.35, 1.35)
+        self.screen_mouth(p, light, state)
+        p.end()

@@ -62,7 +62,7 @@ QProgressBar::chunk {{ background: {TEAL}; border-radius: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #1f6f96; border-radius: 4px; }}
 """
-DESIGNS = {"Robot": {"Robot assistant": bot.Bot}, "Face": {"Agent face": face.Face}}
+DESIGNS = {"Robot": {"Eyes and mouth": bot.EyesMouth, "Robot assistant": bot.Bot}, "Face": {"Agent face": face.Face}}
 STATES = {"idle": "ONLINE", "listening": "LISTENING", "thinking": "THINKING",
           "speaking": "SPEAKING", "muted": "MIC OFF"}
 WEATHER = {0: ("☀", "Clear"), 1: ("🌤", "Mostly clear"), 2: ("⛅", "Partly cloudy"),
@@ -402,8 +402,8 @@ class Window(QMainWindow):
     def __init__(self, app):
         super().__init__()
         self.app, self.settings = app, app.settings
-        if self.settings.get("robot2") != 1:  # v40: the new robot assistant
-            self.settings.update(hud=1, robot2=1, character="Robot", design="Robot assistant")
+        if self.settings.get("robot2") != 2:  # v42: only his eyes and mouth
+            self.settings.update(hud=1, robot2=2, character="Robot", design="Eyes and mouth")
             prefs.write(self.settings)
         self.cpu_before = self.net_before = None
         self.weather_text = None

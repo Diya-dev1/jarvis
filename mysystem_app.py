@@ -1,4 +1,4 @@
-"""MySystem v35. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v36. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -7,7 +7,9 @@ import subprocess, urllib.request
 from datetime import datetime
 from urllib.parse import quote_plus
 
+import agent
 import assistant
+import camera
 import brain
 import offline_voice
 import wakeword
@@ -67,6 +69,8 @@ COMMANDS = {
  "stop talking": "stop talking;be quiet;quiet;shut up|اسكت;خلاص اسكت;وقف الكلام|静かに|nyamaza",
  "local brain": "switch to your local brain;switch to local brain;use your local brain;use local brain;local brain;go offline|استخدم العقل المحلي;شغل العقل المحلي;حول للعقل المحلي;العقل المحلي|ローカル脳に切り替えて|tumia ubongo wa ndani",
  "cloud brain": "switch to your cloud brain;switch to cloud brain;use gemini;switch to gemini;cloud brain;go online|استخدم جيميني;حول لجيميني;العقل السحابي;استخدم العقل السحابي|クラウド脳に切り替えて|tumia gemini",
+ "eyes": "what am i holding;what is in my hand;what's in my hand;look at me;open your eyes;eyes open;use the camera;look at this|وش ماسك;شو ماسك;وش في يدي;شو في يدي;شوفني;افتح عيونك;شوف هذا;شغل الكاميرا|何を持ってる|ninashika nini",
+ "list brains": "what brains do you have;list your brains;which models do you have|وش العقول اللي عندك;وش الموديلات اللي عندك|どの脳がある|una akili gani",
  "exit": "exit;goodbye|مع السلامه|さようなら|kwaheri",
 }
 PREFIX = {  # commands followed by free text
@@ -74,6 +78,11 @@ PREFIX = {  # commands followed by free text
  "type": ["type ", "اكتب "],
     "search": ["search ", "ابحث عن ", "検索", "tafuta "],
  "note": ["note ", "ملاحظه ", "ملاحظة ", "メモして", "andika "],
+ "brain to": ["switch your brain to ", "switch brain to ", "change your brain to ",
+              "use model ", "حول عقلك الى ", "حول عقلك ل", "غير عقلك الى ", "غير عقلك ل"],
+ "take over": ["take over my screen and ", "take over the screen and ", "take over and ",
+               "take control and ", "control my pc and ", "تحكم بجهازي و", "تحكم بالجهاز و",
+               "تحكم بالشاشه و"],
  "find file": ["find file ", "find my file ", "where is my file ", "ابحث عن ملف ", "دور ملف ",
                "وين ملف ", "ファイルを探して", "tafuta faili "],
 }
@@ -82,6 +91,9 @@ TEXT = {
  "online": "MySystem ready.|النظام جاهز.|システム準備完了。|Mfumo uko tayari.",
  "done": "Done.|تم.|完了しました。|Imekamilika.",
  "confirm": "Are you sure? Say yes.|متأكد؟ قل نعم.|よろしいですか？はい、と言ってください。|Una uhakika? Sema ndiyo.",
+ "takeover ask": "I'll take the wheel for: {}. I'll never pay, send or type passwords. Say yes to start, or stop any time.|بتحكم بالجهاز عشان: {}. ما بدفع ولا برسل ولا بكتب كلمات سر. قل نعم عشان أبدأ، وقل وقف بأي وقت.|{} のために操作します。はいと言ってください。|Nitadhibiti kompyuta kwa: {}. Sema ndiyo.",
+ "no camera": "I can't see, sir. {}|ما أقدر أشوف. {}|見えません。{}|Siwezi kuona. {}",
+ "brain missing": "I don't have {} yet, sir. Open a terminal and run: ollama pull {}.|ما عندي {} للحين. افتح الطرفية واكتب: ollama pull {}.|{}はまだありません。ollama pull {} を実行してください。|Sina {} bado. Endesha: ollama pull {}.",
  "cancel": "Cancelled.|تم الإلغاء.|キャンセルしました。|Imeghairiwa.",
  "unknown": "I don't know that one yet.|ما أعرف هذا الأمر.|そのコマンドは分かりません。|Sijui amri hiyo.",
  "time": "The time is {}.|الساعة {}.|今は{}です。|Sasa ni saa {}.",
@@ -160,6 +172,7 @@ STOP_WORDS = {norm(w) for w in ("stop", "stop talking", "stop it", "enough", "qu
 
 def hush():
     """Stops talking right away, like interrupting a person."""
+    agent.stop_now = True
     while not speech.empty():
         try:
             speech.get_nowait()
@@ -212,6 +225,8 @@ def parse(text):
                 lang = (LANGS[min(i, 3)] if cmd == "search" else ["en", "ar", "ar"][i]
                         if cmd == "add task" else ["en", "en", "en", "ar", "ar", "ar", "ja",
                                                     "sw"][i] if cmd == "find file"
+                        else ["en", "en", "en", "en", "ar", "ar", "ar", "ar"][i]
+                        if cmd in ("brain to", "take over")
                         else ["en", "ar", "ar", "ja", "sw"][i])
                 return cmd, text[len(p):].strip(), lang
 
@@ -227,6 +242,7 @@ heard_audio = queue.Queue()
 preparing = threading.Event()
 voice_wave = None  # (start time, loudness list) while a natural voice plays
 pending = None  # (command, deadline)
+pending_task = ""  # what to do on screen after you say yes
 called_at = awake_until = 0.0
 emotion = ("neutral", 0.0)  # how the character feels about the last reply
 action = ("", 0.0)  # current character movement
@@ -371,7 +387,7 @@ def move(name):
     action = (name, time.time())
 
 def run(cmd, arg, lang):
-    global pending, choice
+    global pending, choice, pending_task
     if cmd in ("wave", "dance", "cheer", "nod"):
         return move(cmd)
     if cmd == "choose":
@@ -388,6 +404,8 @@ def run(cmd, arg, lang):
             return
         if cmd == "no":
             return say("cancel", lang)
+        if waiting[0] == "take over":
+            return threading.Thread(target=take_over, args=(pending_task, lang), daemon=True).start()
         if waiting[0] in OBS_KEYS:
             obs_hotkey(OBS_KEYS[waiting[0]])
         else:
@@ -451,6 +469,20 @@ def run(cmd, arg, lang):
         settings_window.write(settings)
         messages.put(f"Brain: {model} (local)")
         return say("local on", lang, model.replace(":", " "))
+    elif cmd == "brain to":
+        return switch_brain(arg or "", lang)
+    elif cmd == "list brains":
+        found = brain.local_models() or []
+        messages.put("Brains: Gemini (cloud)" + "".join(", " + m for m in found))
+        return speech.put(("Gemini in the cloud" + (", and on your PC: " + ", ".join(
+            m.replace(":", " ") for m in found) if found else ". No local models yet."), "en"))
+    elif cmd == "eyes":
+        return look_camera(lang)
+    elif cmd == "take over":
+        if not arg:
+            return
+        pending_task, pending = arg, ("take over", time.time() + 25)
+        return say("takeover ask", lang, arg)
     elif cmd == "cloud brain":
         settings["brain"] = "Gemini"
         settings_window.write(settings)
@@ -477,6 +509,64 @@ def run(cmd, arg, lang):
         return messages.put(None)
     import winsound
     winsound.Beep(1200, 90)
+
+def switch_brain(name, lang):
+    """'switch your brain to qwen 4' -> the matching Ollama model, or Gemini."""
+    for ar, en in (("كوين", "qwen"), ("جيميني", "gemini"), ("جوجل", "gemini"), ("لاما", "llama"),
+                   ("جيما", "gemma"), ("ديب سيك", "deepseek"), ("اربعه", "4"), ("اربعة", "4"),
+                   ("ثلاثه", "3"), ("ثلاثة", "3"), ("three", "3"), ("four", "4"), ("for", "4")):
+        name = name.replace(ar, en)
+    wanted = re.sub(r"[^a-z0-9.]", "", name.lower().replace("point", "."))
+    if not wanted:
+        return
+    if any(w in wanted for w in ("gemini", "cloud", "google")):
+        return run("cloud brain", None, lang)
+    found = brain.local_models()
+    if found is None:
+        messages.put("Ollama is not running. Install it from ollama.com and open it.")
+        return say("local off", lang, name)
+    match = [m for m in found if wanted in re.sub(r"[^a-z0-9.]", "", m.lower())]
+    if not match:
+        messages.put(f"Model not installed. Run in a terminal: ollama pull {wanted}")
+        return say("brain missing", lang, name, wanted)
+    model = sorted(match, key=len)[0]
+    settings["brain"], settings["local_model"] = "Local", model
+    settings_window.write(settings)
+    messages.put(f"Brain: {model} (local)")
+    return say("local on", lang, model.replace(":", " "))
+
+def look_camera(lang, question=None):
+    if not camera.ready():
+        messages.put("Camera needs one add-on. Run: py -3.13 -m pip install opencv-python")
+        return say("no camera", lang, "Install opencv-python first, then ask again."
+                   if lang != "ar" else "نزل opencv-python أول.")
+    thinking.set()
+    try:
+        picture = camera.snapshot(int(settings.get("camera", 0)))
+    except Exception as e:
+        thinking.clear()
+        messages.put(f"Camera: {e}")
+        return say("no camera", lang, "No camera found." if lang != "ar" else "ما لقيت كاميرا.")
+    messages.put("Eyes: took one camera picture (not saved).")
+    question = question or {"ar": "هذي صورة من الكاميرا الحين. جاوب عن اللي أسأل عنه أو قل لي باختصار وش تشوف وأنا وش ماسك."}.get(
+        lang, "This is a photo from my webcam right now. Tell me briefly what you see, especially what I'm holding.")
+    return think(question, picture)
+
+def take_over(task, lang):
+    """The screen takeover from the video: look, click, look again, until done."""
+    local = settings.get("brain") == "Local" and settings.get("local_model")
+    messages.put(f"Taking over the screen: {task}  (say stop, or move the mouse to a corner)")
+    move("nod")
+    def step(system, text, image):
+        return brain.step_json(system, text, image, local if local else None)
+    def talk(words):
+        speech.put((words, lang))
+    try:
+        agent.run(task, step, talk, messages.put)
+    except Exception as e:
+        messages.put(f"Screen takeover stopped: {e}")
+        talk("I hit a snag and stopped, sir.")
+    messages.put("Screen takeover finished. You have the wheel.")
 
 SCREEN = re.compile(r"\bscreen\b|on my monitor|what am i looking at|شاشه|شاشة|شاشتي", re.I)
 

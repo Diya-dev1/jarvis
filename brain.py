@@ -14,6 +14,9 @@ PERSONALITIES = {
                       "or by name if you know it. Never rude, never long.",
     "Friendly": "Personality: warm, relaxed and friendly, like a good friend.",
     "Short and serious": "Personality: serious and to the point. One short sentence when possible.",
+    "Jarvis (extra funny)": "Personality: like J.A.R.V.I.S. from Iron Man with the humor turned up. "
+                            "Playful sarcasm and a clever joke in most answers, still helpful, "
+                            "still polite, never rude and never long. Call the user sir.",
 }
 
 PROMPT = """You are MySystem, a voice companion on a Windows
@@ -115,6 +118,42 @@ def web_answer(query, reply_lang=None, style=""):
                 raise
     parts = out["candidates"][0]["content"]["parts"]
     return " ".join(p.get("text", "") for p in parts).strip()
+
+def step_json(system, text, image, local_model=None):
+    """One screen-control step: a JSON answer about a screenshot."""
+    if local_model:
+        body = json.dumps({"model": local_model, "stream": False, "format": "json", "think": False,
+                           "messages": [{"role": "system", "content": system},
+                                        {"role": "user", "content": text,
+                                         "images": [base64.b64encode(image).decode()]}]}).encode()
+        req = urllib.request.Request(OLLAMA + "/api/chat", body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            answer = json.load(r)["message"]["content"]
+    else:
+        with open(KEY_FILE, encoding="utf-8-sig") as f:
+            key = f.read().strip()
+        body = json.dumps({
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [
+                {"text": text},
+                {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(image).decode()}}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }).encode()
+        out = None
+        for i, model in enumerate(MODELS):
+            req = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent", body,
+                {"Content-Type": "application/json", "x-goog-api-key": key})
+            try:
+                with urllib.request.urlopen(req, timeout=40) as r:
+                    out = json.load(r)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 404, 429, 503) or i == len(MODELS) - 1:
+                    raise
+        answer = out["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(answer[answer.find("{"): answer.rfind("}") + 1])
 
 def ask(data, reply_lang, commands, style="", image=None, document=None):
     """data is typed text (str) or recorded speech (wav bytes); image is a JPEG;

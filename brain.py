@@ -4,7 +4,12 @@ import base64, difflib, json, os, subprocess, urllib.error, urllib.request
 import launcher
 
 KEY_FILE = os.path.join(os.path.expanduser("~"), "mysystem_key.txt")
-MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+FAST = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
+SMART = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+MODELS = list(SMART)  # "Smart" thinks better; "Fast" answers quicker (both free)
+
+def set_quality(quality):
+    MODELS[:] = FAST if quality == "Fast" else SMART
 history = []  # recent turns, so you can have a conversation
 local_history = []
 OLLAMA = "http://127.0.0.1:11434"
@@ -32,6 +37,10 @@ Return only JSON: {"heard": str, "lang": two-letter language code of the reply,
 excited, sad, angry, surprised, thinking, playful, shy,
 "actions": [{"type": str, "value": str, "source": str}]}
 Show real feelings through emotion, like a person would.
+Be genuinely smart and helpful like the best AI assistants: understand what the user
+means even when it's said badly or mixed Arabic/English, think step by step for hard
+questions, give real answers (not "I can't"), and use earlier conversation and saved facts.
+If the user asks for something that needs several steps, do all the steps with actions.
 Action types: open_app (English app name), close_app (English app name),
 open_url (full https address), command (one of: %s),
 timer (minutes), note (text), todo (task text),
@@ -44,7 +53,9 @@ web_answer (a search query, when the question needs today's facts: news, scores,
 weather elsewhere, release dates, anything after your knowledge; say a short "let me check"
 reply), routine_save ("routine name|step one;step two" with each step a simple command like
 "open discord" or "stream mode"), routine_run (routine name),
-schedule ("HH:MM|daily or once|what to say or routine:name"), read_doc (nothing; the user dropped
+schedule ("HH:MM|daily or once|what to say or routine:name"),
+screen_task (a task to do by controlling the screen with mouse and keyboard, only when no
+other action can do it, e.g. "change the Windows wallpaper to dark"; the user will be asked first), read_doc (nothing; the user dropped
 a file and you were given it).
 If a picture of the screen is attached, it is what the user sees right now: use it.
 If a file is attached, the user dropped it on you: read it and answer about it.

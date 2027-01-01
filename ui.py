@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
     QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSlider, QStackedWidget,
     QTabWidget, QVBoxLayout, QWidget)
 
-import anime, anime_girl, blocks, face, globe, human_voice, live3d, model3d, robot, settings_window as prefs
+import anime, anime_girl, blocks, bot, face, globe, human_voice, live3d, model3d, robot, settings_window as prefs
 
 CYAN, AMBER, RED, TEAL = "#29d3ff", "#ffb31f", "#ff4b5c", "#27e8c4"
 HEAD = "Bahnschrift"  # ships with Windows 10 and 11
@@ -62,7 +62,7 @@ QProgressBar::chunk {{ background: {TEAL}; border-radius: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #1f6f96; border-radius: 4px; }}
 """
-DESIGNS = {"Face": {"Agent face": face.Face}}  # only the agent face now
+DESIGNS = {"Robot": {"Robot assistant": bot.Bot}, "Face": {"Agent face": face.Face}}
 STATES = {"idle": "ONLINE", "listening": "LISTENING", "thinking": "THINKING",
           "speaking": "SPEAKING", "muted": "MIC OFF"}
 WEATHER = {0: ("☀", "Clear"), 1: ("🌤", "Mostly clear"), 2: ("⛅", "Partly cloudy"),
@@ -402,8 +402,8 @@ class Window(QMainWindow):
     def __init__(self, app):
         super().__init__()
         self.app, self.settings = app, app.settings
-        if self.settings.get("character") not in DESIGNS:  # characters were replaced by the face
-            self.settings.update(hud=1, character="Face", design="Agent face")
+        if self.settings.get("robot2") != 1:  # v40: the new robot assistant
+            self.settings.update(hud=1, robot2=1, character="Robot", design="Robot assistant")
             prefs.write(self.settings)
         self.cpu_before = self.net_before = None
         self.weather_text = None
@@ -657,7 +657,7 @@ class Window(QMainWindow):
 
     def make_character(self):
         """Builds the chosen character; works while the app is running."""
-        designs = DESIGNS.get(self.settings["character"], DESIGNS["Face"])
+        designs = DESIGNS.get(self.settings["character"], DESIGNS["Robot"])
         kind = designs.get(self.settings["design"], next(iter(designs.values())))
         args = (self.app.current_look, lambda: self.app.called_at)
         if isinstance(kind, str) and self.wants_live(kind) and live3d.has(kind):
@@ -865,7 +865,7 @@ class Window(QMainWindow):
                                                    tab("Microphone"), tab("Languages"), tab("Brain"))
         self.f_look = combo(looks, "Who", list(DESIGNS), s["character"])
         self.f_design = combo(looks, "Design", list(DESIGNS.get(s["character"],
-                              DESIGNS["Face"])), s["design"])
+                              DESIGNS["Robot"])), s["design"])
 
         def fill(who):
             self.f_design.clear()
@@ -970,6 +970,7 @@ class Window(QMainWindow):
                               "small", wrap=True))
         self.f_persona = combo(mind, "Personality", list(__import__("brain").PERSONALITIES),
                                s.get("personality", "Jarvis (witty)"))
+        self.f_quality = combo(mind, "Cloud brain (Smart thinks better, Fast answers quicker)", ["Smart", "Fast"], s.get("quality", "Smart"))
         mind.addRow("", label("Find files by voice: \"find file database project\" or "
                               "\"ابحث عن ملف المشروع\". It shows the file in File Explorer.",
                               "small", wrap=True))
@@ -1005,7 +1006,7 @@ class Window(QMainWindow):
             ring=self.f_ring.currentText(), lively=self.f_lively.isChecked(),
             live3d=self.f_live.isChecked(), full=self.f_full.isChecked(),
             brain=self.f_brain.currentText(), local_model=self.f_model.text().strip() or "qwen3.5:9b",
-            personality=self.f_persona.currentText(),
+            personality=self.f_persona.currentText(), quality=self.f_quality.currentText(),
             hearing=self.f_hearing.currentText(), whisper_model=self.f_whisper.currentText(),
             voice_engine=self.f_engine.currentText(),
             name=self.f_name.text().strip() or "Jarvis", user=self.f_user.text().strip(),
@@ -1169,6 +1170,9 @@ class Window(QMainWindow):
                 self.reply.setText(msg[10:][:260])
             elif msg.startswith("Voice: "):
                 self.engine.setText(msg)
+            elif msg.startswith("👂"):
+                self.heard.setText("👂  I'm listening... go ahead")
+                QApplication.alert(self, 1500)  # flashes the taskbar if Jarvis is hidden
             elif msg != "Mic on.":
                 self.heard.setText(msg[:220])
 

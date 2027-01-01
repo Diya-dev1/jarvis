@@ -1,4 +1,4 @@
-"""MySystem v39. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v40. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, bot.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -167,12 +167,32 @@ def strip_name(text):
                 return True, rest.strip(" .,!?。、؟،")
     return False, text
 
+CHIME = os.path.join(tempfile.gettempdir(), "mysystem_chime2.wav")
+
+def make_chime():
+    """A soft two-note 'I'm listening' sound, like a real assistant (made once)."""
+    import wave
+    rate, frames = 44100, array("h")
+    for freq, length in ((988, 0.09), (1480, 0.16)):
+        n = int(rate * length)
+        for i in range(n):
+            t = i / rate
+            fade = min(1.0, i / 300) * (1 - i / n) ** 1.5
+            tone = math.sin(2 * math.pi * freq * t) + 0.3 * math.sin(4 * math.pi * freq * t)
+            frames.append(int(9000 * fade * tone))
+    with wave.open(CHIME, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(frames.tobytes())
+
 def chime():
     try:
         import winsound
-        winsound.Beep(880, 80)
-        winsound.Beep(1320, 110)
-    except (ImportError, RuntimeError):
+        if not os.path.exists(CHIME):
+            make_chime()
+        winsound.PlaySound(CHIME, winsound.SND_FILENAME | winsound.SND_ASYNC)
+    except (ImportError, RuntimeError, OSError):
         pass
 
 interrupt = threading.Event()
@@ -199,6 +219,7 @@ def wake_up():
     hush()
     called_at, awake_until = time.time(), time.time() + 10
     threading.Thread(target=chime, daemon=True).start()
+    messages.put("👂 Listening... (I heard my name)")
 
 def source_in(text):
     for name, words in SOURCES.items():
@@ -753,7 +774,8 @@ def think(data, image=None, document=None):
         memory.save()
     except OSError:
         pass
-    global emotion
+    global emotion, pending, pending_task
+    brain.set_quality(settings.get("quality", "Smart"))
     actions = result.get("actions") or []
     reply = result.get("reply") or ""
     emotion = (str(result.get("emotion") or "neutral"), time.time())
@@ -818,6 +840,10 @@ def think(data, image=None, document=None):
                 messages.put("Reading: " + name)
                 return think(f"Here is the file {name} from my project:\n{text}\n\n"
                              "Tell me what is in it, briefly and clearly.")
+            elif kind == "screen_task" and value and agent:
+                pending_task, pending = value, ("take over", time.time() + 25)
+                confirm, reply = None, ""
+                say("takeover ask", lang, value)
             elif kind == "find_file":
                 found = files.find(value)
                 for path in found:
@@ -1272,6 +1298,7 @@ if __name__ == "__main__":
     if not settings.get("fast"):  # v39: answer sooner after you stop talking
         settings.update(fast=1, pause=min(settings.get("pause", 6), 6))
         settings_window.write(settings)
+    brain.set_quality(settings.get("quality", "Smart"))
     if settings.get("brain") == "Local" and settings.get("local_model"):
         threading.Thread(target=brain.warm_local, args=(settings["local_model"],), daemon=True).start()
     memory.load()  # remembers facts and the last conversation between restarts

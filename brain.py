@@ -119,6 +119,56 @@ def web_answer(query, reply_lang=None, style=""):
     parts = out["candidates"][0]["content"]["parts"]
     return " ".join(p.get("text", "") for p in parts).strip()
 
+def gemini_text(system, text, search=False):
+    """Longer written text (reports, emails). Returns (text, list of source links)."""
+    with open(KEY_FILE, encoding="utf-8-sig") as f:
+        key = f.read().strip()
+    request = {"systemInstruction": {"parts": [{"text": system}]},
+               "contents": [{"role": "user", "parts": [{"text": text}]}]}
+    if search:
+        request["tools"] = [{"google_search": {}}]
+    body = json.dumps(request).encode()
+    for i, model in enumerate(MODELS):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent", body,
+            {"Content-Type": "application/json", "x-goog-api-key": key})
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                out = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404, 429, 503) or i == len(MODELS) - 1:
+                raise
+    first = out["candidates"][0]
+    words = "".join(p.get("text", "") for p in first["content"]["parts"]).strip()
+    links = []
+    for chunk in first.get("groundingMetadata", {}).get("groundingChunks", []):
+        web = chunk.get("web", {})
+        if web.get("uri") and (web.get("title"), web["uri"]) not in links:
+            links.append((web.get("title") or web["uri"], web["uri"]))
+    return words, links
+
+def research(topic, lang=None):
+    """A short written report from live Google results, with sources."""
+    system = ("Write a clear research report in Markdown: a one-line summary, then short sections "
+              "with the key facts, numbers and dates, then what it means for the user. No filler. "
+              + (f"Write in this language: {lang}." if lang else "Write in the language of the topic."))
+    words, links = gemini_text(system, "Research this: " + topic, search=True)
+    if links:
+        words += "\n\n## Sources\n" + "\n".join(f"- [{t}]({u})" for t, u in links[:12])
+    return words
+
+def email_draft(request, lang=None, name=""):
+    """{"to", "subject", "body"} for an email the user will check and send himself."""
+    system = ("Write an email for the user. Answer only JSON: {\"to\": email address if the user "
+              "said one else \"\", \"subject\": short subject, \"body\": the email text}. "
+              "Friendly and clear, not long. " + (f"Sign it as {name}. " if name else "")
+              + (f"Write in this language: {lang}." if lang else "Write in the user's language."))
+    words, _ = gemini_text(system, request)
+    data = json.loads(words[words.find("{"): words.rfind("}") + 1])
+    return {k: str(data.get(k, "")) for k in ("to", "subject", "body")}
+
 def step_json(system, text, image, local_model=None):
     """One screen-control step: a JSON answer about a screenshot."""
     if local_model:

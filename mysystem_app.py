@@ -1,4 +1,4 @@
-"""MySystem v37. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
+"""MySystem v38. Keep ui.py, offline_voice.py, wakeword.py, hearing.py, files.py, memory.py, globe.py, live3d.py, camera.py, agent.py, face.py, live3d.js, live3d.html, model3d.py, blocks.py, char_*.png, anime_girl.py, anime.py, robot.py, assistant.py, Keep orb.py, human_voice.py, launcher.py, extras.py, Keep settings_window.py, Keep brain.py, features.py, Keep mysystem.png and mysystem.ico in the same folder."""
 import asyncio, ctypes, difflib, hashlib, math, os, queue, re, sys, tempfile, threading, time, webbrowser
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -82,13 +82,18 @@ PREFIX = {  # commands followed by free text
  "note": ["note ", "ملاحظه ", "ملاحظة ", "メモして", "andika "],
  "brain to": ["switch your brain to ", "switch brain to ", "change your brain to ",
               "use model ", "حول عقلك الى ", "حول عقلك ل", "غير عقلك الى ", "غير عقلك ل"],
+ "research": ["research ", "do research on ", "do a research on ", "make a report on ",
+              "سو بحث عن ", "ابحث بعمق عن ", "سوي بحث عن ", "اعمل بحث عن "],
+ "draft email": ["draft an email ", "draft email ", "write an email ", "write email ",
+                 "اكتب ايميل ", "سو ايميل ", "اكتب رساله ايميل "],
  "take over": ["take over my screen and ", "take over the screen and ", "take over and ",
                "take control and ", "control my pc and ", "تحكم بجهازي و", "تحكم بالجهاز و",
                "تحكم بالشاشه و"],
  "find file": ["find file ", "find my file ", "where is my file ", "ابحث عن ملف ", "دور ملف ",
                "وين ملف ", "ファイルを探して", "tafuta faili "],
 }
-PREFIX = {"find file": PREFIX.pop("find file"), **PREFIX}  # before "search"
+PREFIX = {"draft email": PREFIX.pop("draft email"), "research": PREFIX.pop("research"),
+          "find file": PREFIX.pop("find file"), **PREFIX}  # before "type" and "search"
 TEXT = {
  "online": "MySystem ready.|النظام جاهز.|システム準備完了。|Mfumo uko tayari.",
  "done": "Done.|تم.|完了しました。|Imekamilika.",
@@ -96,6 +101,9 @@ TEXT = {
  "takeover ask": "I'll take the wheel for: {}. I'll never pay, send or type passwords. Say yes to start, or stop any time.|بتحكم بالجهاز عشان: {}. ما بدفع ولا برسل ولا بكتب كلمات سر. قل نعم عشان أبدأ، وقل وقف بأي وقت.|{} のために操作します。はいと言ってください。|Nitadhibiti kompyuta kwa: {}. Sema ndiyo.",
  "no camera": "I can't see, sir. {}|ما أقدر أشوف. {}|見えません。{}|Siwezi kuona. {}",
  "brain missing": "I don't have {} yet, sir. Open a terminal and run: ollama pull {}.|ما عندي {} للحين. افتح الطرفية واكتب: ollama pull {}.|{}はまだありません。ollama pull {} を実行してください。|Sina {} bado. Endesha: ollama pull {}.",
+ "research start": "On it, sir. Researching {} in the background. I'll tell you when the report is ready.|تمام، أبحث عن {} بالخلفية وبقولك لما يجهز التقرير.|{}を調べています。|Natafiti {}.",
+ "research done": "Your report on {} is ready, sir. It's open on your screen and saved in your projects folder.|تقرير {} جاهز، فتحته لك وحفظته في مجلد المشاريع.|{}のレポートができました。|Ripoti ya {} iko tayari.",
+ "email ready": "Your email draft is open, sir. Check it and press send yourself when you're happy.|فتحت لك مسودة الإيميل، راجعها واضغط إرسال بنفسك.|メールの下書きを開きました。|Rasimu ya barua pepe iko wazi.",
  "cancel": "Cancelled.|تم الإلغاء.|キャンセルしました。|Imeghairiwa.",
  "unknown": "I don't know that one yet.|ما أعرف هذا الأمر.|そのコマンドは分かりません。|Sijui amri hiyo.",
  "time": "The time is {}.|الساعة {}.|今は{}です。|Sasa ni saa {}.",
@@ -230,6 +238,8 @@ def parse(text):
                                                     "sw"][i] if cmd == "find file"
                         else ["en", "en", "en", "en", "ar", "ar", "ar", "ar"][i]
                         if cmd in ("brain to", "take over")
+                        else ["en", "en", "en", "en", "ar", "ar", "ar", "ar"][i] if cmd == "research"
+                        else ["en", "en", "en", "en", "ar", "ar", "ar"][i] if cmd == "draft email"
                         else ["en", "ar", "ar", "ja", "sw"][i])
                 return cmd, text[len(p):].strip(), lang
 
@@ -481,6 +491,15 @@ def run(cmd, arg, lang):
             m.replace(":", " ") for m in found) if found else ". No local models yet."), "en"))
     elif cmd == "eyes":
         return look_camera(lang)
+    elif cmd == "research":
+        if not arg or not brain.has_key():
+            return
+        say("research start", lang, arg)
+        return threading.Thread(target=do_research, args=(arg, lang), daemon=True).start()
+    elif cmd == "draft email":
+        if not arg or not brain.has_key():
+            return
+        return threading.Thread(target=do_email, args=(arg, lang), daemon=True).start()
     elif cmd == "take over":
         if not arg:
             return
@@ -554,6 +573,36 @@ def look_camera(lang, question=None):
     question = question or {"ar": "هذي صورة من الكاميرا الحين. جاوب عن اللي أسأل عنه أو قل لي باختصار وش تشوف وأنا وش ماسك."}.get(
         lang, "This is a photo from my webcam right now. Tell me briefly what you see, especially what I'm holding.")
     return think(question, picture)
+
+def do_research(topic, lang):
+    """Like the video's research workflow: web research saved as a report file."""
+    try:
+        report = brain.research(topic, settings["reply"] or (None if lang == "en" else LANGUAGE_NAMES.get(lang)))
+        stamp = datetime.now().strftime("%Y-%m-%d %H-%M")
+        path = memory.write(f"Research - {topic[:40]} - {stamp}", f"# {topic}\n\n{report}\n")
+        messages.put("Report saved: " + path)
+        os.startfile(path) if hasattr(os, "startfile") else None
+        say("research done", lang, topic)
+    except Exception as e:
+        messages.put(f"Research failed: {e}")
+        speech.put(("Sorry sir, the research didn't work this time.", lang))
+
+def do_email(request, lang):
+    """Writes an email and opens it in your mail app as a draft. It never sends by itself."""
+    try:
+        mail = brain.email_draft(request, None if lang == "en" else LANGUAGE_NAMES.get(lang),
+                                 settings.get("user", ""))
+        link = ("mailto:" + quote_plus(mail["to"]).replace("%40", "@") + "?subject="
+                + quote_plus(mail["subject"]).replace("+", "%20") + "&body="
+                + quote_plus(mail["body"]).replace("+", "%20"))
+        memory.write("Email - " + (mail["subject"] or "draft")[:40],
+                     f"To: {mail['to']}\nSubject: {mail['subject']}\n\n{mail['body']}\n")
+        messages.put(f"Email draft: {mail['subject']} (opened in your mail app, not sent)")
+        webbrowser.open(link)
+        say("email ready", lang)
+    except Exception as e:
+        messages.put(f"Email draft failed: {e}")
+        speech.put(("Sorry sir, I couldn't write that email.", lang))
 
 def take_over(task, lang):
     """The screen takeover from the video: look, click, look again, until done."""
